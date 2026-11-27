@@ -1,30 +1,34 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+// Prueba de humo básica para CardioAlertApp.
 
-import 'package:flutter/material.dart';
+// ignore_for_file: depend_on_referenced_packages, deprecated_member_use
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import 'package:ecg_monitor/main.dart';
+import 'package:ecg_monitor/presentacion/componentes/componente_aviso_responsabilidad_medica.dart';
+import 'mocks/mock_webview_platform.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  setUpAll(() {
+    WebViewPlatform.instance = MockWebViewPlatform();
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  testWidgets('CardioAlertApp smoke test - Carga inicial y navegación', (WidgetTester tester) async {
+    await tester.pumpWidget(const CardioAlertApp());
+    await tester.pumpAndSettle();
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    // Comprueba presencia del título de la aplicación
+    expect(find.text('CardioAlert ESP32'), findsOneWidget);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    // Comprueba presencia del banner de aviso experimental obligatorio
+    expect(find.byType(MedicalDisclaimerBanner), findsOneWidget);
+
+    // Comprueba los 5 destinos de la barra de navegación iOS Premium
+    expect(find.bySemanticsLabel('Inicio'), findsOneWidget);
+    expect(find.bySemanticsLabel('Métricas'), findsOneWidget);
+    expect(find.bySemanticsLabel('Monitor ECG'), findsOneWidget);
+    expect(find.bySemanticsLabel('Historial'), findsOneWidget);
+    expect(find.bySemanticsLabel('Perfil'), findsOneWidget);
   });
 }

@@ -24,3 +24,7 @@ communication/simulator/captures/
 
 # --- Varios ---
 .github/modernize/
+
+# --- Asistentes y agentes locales ---
+.agents/
+

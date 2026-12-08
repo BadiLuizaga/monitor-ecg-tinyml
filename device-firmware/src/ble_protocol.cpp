@@ -12,6 +12,7 @@ const char* errorName(ErrorCode code) {
     case ErrorCode::LEAD_OFF: return "LEAD_OFF";
     case ErrorCode::SIGNAL_SATURATED: return "SIGNAL_SATURATED";
     case ErrorCode::SIGNAL_NOISY: return "SIGNAL_NOISY";
+    case ErrorCode::SENSOR_UNAVAILABLE: return "ECG_SENSOR_UNAVAILABLE";
     case ErrorCode::SAMPLE_BUFFER_OVERFLOW: return "SAMPLE_BUFFER_OVERFLOW";
     case ErrorCode::BLE_TX_QUEUE_FULL: return "BLE_TX_QUEUE_FULL";
     case ErrorCode::MODEL_NOT_LOADED: return "MODEL_NOT_LOADED";
@@ -77,15 +78,32 @@ static size_t fmt(char* out, size_t capacity, const char* f, Args... args) {
 static void formatUnit(char* buf, size_t cap, float v) {
   if (!(v > 0.0f)) v = 0.0f;
   if (v > 1.0f) v = 1.0f;
-  const int milli = static_cast<int>(v * 1000.0f + 0.5f);
+  int milli = static_cast<int>(v * 1000.0f + 0.5f);
+  if (milli < 0) milli = 0;
   if (milli >= 1000) std::snprintf(buf, cap, "1.000");
   else std::snprintf(buf, cap, "0.%03d", milli);
 }
 
-size_t buildStatusJson(char* out, size_t capacity, DeviceState state, ErrorCode error, uint32_t uptimeMs) {
-  return fmt(out, capacity, "{\"v\":%d,\"type\":\"status\",\"state\":\"%s\",\"error_code\":%d,\"error\":\"%s\",\"uptime_ms\":%lu}",
+size_t buildStatusJson(char* out, size_t capacity, DeviceState state, ErrorCode error, uint32_t uptimeMs,
+                       int bpm, int rrMs, int rhythmClass, char beatClass, float confidence) {
+  char extra[96] = "";
+  size_t extraLen = 0;
+  if (bpm > 0 || rrMs > 0 || rhythmClass > 0) {
+    const size_t w = fmt(extra, sizeof extra, ",\"bpm\":%d,\"rr_ms\":%d,\"rhythm_class\":%d", bpm, rrMs, rhythmClass);
+    if (w == 0) return 0;
+    extraLen += w;
+  }
+  if (beatClass != '\0' && confidence >= 0.0f) {
+    char conf[16];
+    formatUnit(conf, sizeof conf, confidence);
+    const size_t w = fmt(extra + extraLen, sizeof extra - extraLen, ",\"beat_class\":\"%c\",\"confidence\":%s",
+                         beatClass, conf);
+    if (w == 0) return 0;
+  }
+  return fmt(out, capacity,
+             "{\"v\":%d,\"type\":\"status\",\"state\":\"%s\",\"error_code\":%d,\"error\":\"%s\",\"uptime_ms\":%lu%s}",
              ECG_PROTOCOL_VERSION, stateName(state), static_cast<int>(error), errorName(error),
-             static_cast<unsigned long>(uptimeMs));
+             static_cast<unsigned long>(uptimeMs), extra);
 }
 
 size_t buildAlertJson(char* out, size_t capacity, uint32_t eventId, const char* event, char beatClass,
@@ -210,7 +228,10 @@ void EcgPacketizer::reset() {
 
 void EcgPacketizer::setMtu(uint16_t mtu) {
   const size_t n = maxSamplesPerPacket(mtu);
-  capacity_ = static_cast<uint8_t>(n == 0 ? 1 : n);
+  // Limita la ráfaga por notificación (~18 muestras = 50 ms a 360 Hz) aunque el MTU sea 247,
+  // reduciendo latencia de arribo y el impacto visual ante la pérdida de un paquete.
+  const size_t capped = n > ECG_MAX_NOTIFY_SAMPLES ? ECG_MAX_NOTIFY_SAMPLES : n;
+  capacity_ = static_cast<uint8_t>(capped == 0 ? 1 : capped);
 }
 
 bool EcgPacketizer::push(IBleTransport& tx, uint32_t sampleIndex, int16_t sample, uint8_t flags) {

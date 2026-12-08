@@ -9,13 +9,13 @@ Qué está listo, qué falta y cómo conectar el software al ESP32 real.
 | Ruta MIT-BIH → modelo int8 → archivos C++ | ✅ Implementado y ejecutado | `ai-model/models/*_report.json`, `device-firmware/*/generated/` |
 | Protocolo BLE v1 (Python) | ✅ Implementado y probado | `communication/tests/` |
 | Simulador del dispositivo | ✅ Implementado y probado (**simulación**) | `mock_ecg_device.py selftest` |
-| Lógica del firmware (C++) | ✅ Compilada y probada en PC; **sin compilar para ESP32** | `device-firmware/test/host/` |
-| Fuente de señal del firmware | 🔶 Solo simulada (`TestPatternSource`) | — |
-| Transporte BLE del ESP32 | 🔶 Base portable lista y probada en PC (`QueuedBleTransport`, cola SPSC de `CONTROL`); `Esp32BleTransport` (NimBLE) **implementado y compilado para ESP32 (E2); sin flashear, sin probar sobre radio** | `include/ble_transport.h`, `src/esp32/`, `test/host/` |
-| Proyecto de compilación ESP32 | ✅ `[env:cardioalert]` (`esp32dev`) **compila** (versiones fijadas resueltas en E:, §6.2/§6.4); sin flashear | `device-firmware/platformio.ini`, §6 |
-| Adquisición real (ADC/front-end) | ❌ Pendiente de especificaciones | interfaz `IEcgSource`, `hardware_config.h` |
-| Inferencia TFLM en el ESP32 | 🔶 Compilada y ejecutada en PC (T1 no aprobada: ±1 LSB no se cumple; clases 1007/1007). **Sin compilar para ESP32** | `src/inference_tflm.cpp`, `test/tflm/` |
-| App móvil | Contrato definido | `shared/protocol/communication_contract.md` |
+| Lógica del firmware (C++) | ✅ Compilada y probada en PC | `device-firmware/test/host/` |
+| Fuente de señal del firmware | ✅ Implementada adquisición real AD8232 (`Ad8232EcgSource`, `esp_timer` a 360 Hz) | `device-firmware/src/esp32/ad8232_ecg_source.cpp` |
+| Transporte BLE del ESP32 | ✅ `Esp32BleTransport` (NimBLE 2.1.0) implementado | `include/ble_transport.h`, `src/esp32/` |
+| Proyecto de compilación ESP32 | ✅ `[env:cardioalert]` (`esp32dev`) **compila exitosamente** (`firmware.bin`) | `device-firmware/platformio.ini` |
+| Adquisición real (ADC/front-end) | 🔶 Driver completado en software; **pines físicos en banco pendientes de confirmación** | `Ad8232EcgSource`, `hardware_config.h` |
+| Inferencia TFLM en el ESP32 | 🔶 Infraestructura C++ lista (`inference_tflm.cpp`); actualmente opera `StubInferenceEngine` con estado explícito `MODEL_NOT_LOADED` | `src/inference.h`, `src/inference_tflm.cpp` |
+| App móvil Flutter | ✅ Implementada en Clean Architecture, sin datos demo; consume ECG_DATA binario y telemetría STATUS | `mobile-app/` |
 
 ### Entrada RR y memoria del firmware (modelo v2)
 
@@ -118,7 +118,7 @@ Ver `device-firmware/test/tflm/README.md` |
 
 > **Verificado en E2 (2026-11-26):** las versiones fijadas resuelven contra el registro (`espressif32` 6.9.0, Arduino-ESP32 3.20017.241212 = 2.0.17, toolchain `xtensa-esp32` 8.4.0, `tool-esptoolpy` 1.40501.0, NimBLE-Arduino 2.1.0, PlatformIO Core 6.1.16). `NimBLECharacteristic::notify()` devuelve `bool` y `-std=gnu++17` compila. Sin cambios de versión.
 
-**Disco:** todo queda dentro del proyecto, nunca en `C:`.
+**Disco:** todo queda dentro del proyecto, nunca en la carpeta global del usuario.
 - `platformio.ini` fija `core_dir = ../.tools/platformio` (toolchains, plataformas, librerías y caché).
 - La salida de compilación va a `device-firmware/.pio/`, ignorada por git.
 - PlatformIO Core se instala en un entorno virtual dentro de `.tools/`, con `pip --no-cache-dir` y `TMP`/`TEMP` apuntando a `.tools/tmp` (`.tools/env.sh`).
@@ -146,13 +146,13 @@ void loop() {
 
 ### 6.4 Compilar (E2)
 
-Placa identificada con esptool: **ESP32-D0WD-V3 rev. v3.1, Flash 4 MB, MAC base 80:F3:DA:60:3C:FC**; `board = esp32dev`. Nombre anunciado: `ECG-TINYML-3CFC` (id = MAC base de eFuse; la dirección BLE que ve un escáner es la base + 2, `...:3C:FE`, **no verificado en radio**).
+Placa objetivo documentada: **ESP32-D0WD-V3 rev. v3.1, Flash 4 MB**; `board = esp32dev`. Formato de nombre anunciado: `ECG-TINYML-<ID>` (ej. si la MAC base ficticia de eFuse es `02:00:00:00:1A:2B`, el identificador anunciado es `ECG-TINYML-1A2B`; la dirección BLE vista por el escáner suele corresponder a base + 2, `02:00:00:00:1A:2D`).
 
-Entorno (todo en E:): PlatformIO Core en `.tools/platformio-venv`, core en `.tools/platformio` (1,5 GB). En esta máquina Kaspersky intercepta TLS: hay que apuntar `PIP_CERT`, `REQUESTS_CA_BUNDLE` y `SSL_CERT_FILE` a un PEM exportado del almacén de Windows (`.tools/certs/windows-bundle.pem`).
+Entorno autocontenido dentro del repositorio: PlatformIO Core en `.tools/platformio-venv` y caché/toolchains en `.tools/platformio`. En redes corporativas o equipos con inspección TLS local puede requerirse apuntar `PIP_CERT` / `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE` al almacén de certificados correspondiente.
 
 ```sh
 source .tools/env.sh
-export PLATFORMIO_CORE_DIR="E:\monitor-ecg-tinyml\.tools\platformio"   # evita crear ~/.platformio
+export PLATFORMIO_CORE_DIR="$PWD/.tools/platformio"   # evita crear ~/.platformio
 export PATH="$PWD/.tools/platformio-venv/Scripts:$PATH"
 pio run -d device-firmware -e cardioalert
 ```

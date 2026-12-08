@@ -116,6 +116,59 @@ void zscoreInPlace(float* x, size_t n) {
   for (size_t i = 0; i < n; ++i) x[i] = static_cast<float>((x[i] - mean) / sd);
 }
 
+bool hasMinimumSignalSpan(const float* x, size_t n, float minSpan) {
+  if (x == nullptr || n < 2) return false;
+  float mn = x[0];
+  float mx = x[0];
+  for (size_t i = 0; i < n; ++i) {
+    if (!std::isfinite(x[i])) return false;
+    if (x[i] < mn) mn = x[i];
+    if (x[i] > mx) mx = x[i];
+  }
+  return (mx - mn) >= minSpan;
+}
+
+bool interpretQuantizedClassification(const int8_t* qValues, size_t n, float scale, int zeroPoint,
+                                      int* bestIndex, float* outConfidence, bool* usedSoftmaxFallback) {
+  if (qValues == nullptr || n == 0 || n > 16 || scale <= 0.0f || !std::isfinite(scale) ||
+      bestIndex == nullptr || outConfidence == nullptr) {
+    return false;
+  }
+  float deq[16] = {};
+  int best = 0;
+  float sum = 0.0f;
+  bool allInProbRange = true;
+  for (size_t k = 0; k < n; ++k) {
+    const float v = static_cast<float>(static_cast<int>(qValues[k]) - zeroPoint) * scale;
+    if (!std::isfinite(v)) return false;
+    deq[k] = v;
+    sum += v;
+    if (v < -0.02f || v > 1.02f) allInProbRange = false;
+    if (qValues[k] > qValues[best]) best = static_cast<int>(k);
+  }
+  *bestIndex = best;
+  // Si el grafo TFLite termina en Softmax cuantizado (p. ej. scale=1/256, zp=-128), los valores
+  // descuantizados ya son probabilidades en [0, 1] con suma ~1.0. Si fueran logits crudos,
+  // se aplica Softmax explícito para no interpretar un logit lineal como confianza.
+  const bool alreadySoftmaxProbabilities = allInProbRange && sum >= 0.90f && sum <= 1.10f;
+  if (usedSoftmaxFallback) *usedSoftmaxFallback = !alreadySoftmaxProbabilities;
+  if (alreadySoftmaxProbabilities) {
+    float p = deq[best];
+    if (p < 0.0f) p = 0.0f;
+    if (p > 1.0f) p = 1.0f;
+    *outConfidence = p;
+    return true;
+  }
+  const float maxLogit = deq[best];
+  double expSum = 0.0;
+  for (size_t k = 0; k < n; ++k) {
+    expSum += std::exp(static_cast<double>(deq[k] - maxLogit));
+  }
+  if (!(expSum > 0.0) || !std::isfinite(expSum)) return false;
+  *outConfidence = static_cast<float>(1.0 / expSum);
+  return true;
+}
+
 int8_t quantizeInt8(float x, float scale, int zeroPoint) {
   // std::round redondea la mitad lejos de cero, como quantize_int8 en Python.
   const double q = std::round(static_cast<double>(x) / static_cast<double>(scale)) + zeroPoint;

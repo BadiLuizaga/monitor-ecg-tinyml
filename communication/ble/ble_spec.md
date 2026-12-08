@@ -79,10 +79,15 @@ El receptor de referencia es `EcgStreamReceiver` en `ecg_protocol.py`.
 
 ### 5.2 `status` y `cmd_ack` (característica `STATUS`)
 ```json
-{"v":1,"type":"status","state":"streaming","error_code":0,"error":"OK","uptime_ms":1520}
+{"v":1,"type":"status","state":"streaming","error_code":0,"error":"OK","uptime_ms":1520,"bpm":72,"rr_ms":833,"rhythm_class":1,"beat_class":"N","confidence":0.945}
 {"v":1,"type":"cmd_ack","cmd_id":1,"ok":true,"error_code":0}
 ```
 Estados posibles: `booting` → `advertising` → `connected` ⇄ `streaming`; además, `error`.
+
+- **Campos opcionales de telemetría en `status`:**
+  - `bpm` (entero), `rr_ms` (entero, ms) y `rhythm_class` (`0`=No clasificado, `1`=Normal, `2`=Taquicardia, `3`=Bradicardia, `4`=Irregular): se incluyen cuando hay cálculo RR activo.
+  - `beat_class` (`N`, `S`, `V`, `F`, `Q`) y `confidence` (`0.0`–`1.0`): informan el **último latido clasificado por TinyML**; se **omiten** si no hay modelo (`MODEL_NOT_LOADED`), si hay `lead_off` o si aún no se ha clasificado ningún latido.
+- **Cadencia:** además de notificarse ante cambios de estado o `error_code`, mientras `state == "streaming"` el firmware notifica `STATUS` periódicamente al menos **1 vez por segundo** (`1 Hz`).
 
 ### 5.3 `alert`
 ```json
@@ -92,7 +97,7 @@ Estados posibles: `booting` → `advertising` → `connected` ⇄ `streaming`; a
 
 | `event` | Cuándo se envía |
 |---|---|
-| `arrhythmia_suspected` | El modelo clasificó un latido de una clase que puede generar alertas |
+| `arrhythmia_suspected` | El modelo clasificó un latido de una clase que puede generar alertas (política activa: solo `V` con confianza `>= 0.80`) |
 | `lead_off` | Electrodo desconectado, si el hardware lo detecta |
 | `signal_quality` | Reservado: señal saturada o demasiado ruidosa |
 | `device_error` | Reservado |
@@ -100,11 +105,9 @@ Estados posibles: `booting` → `advertising` → `connected` ⇄ `streaming`; a
 - `event_id` es creciente y permite descartar duplicados.
 - `sample_index` permite situar la alerta sobre el trazado. Apunta al pico R del latido clasificado.
 - `"simulated": true` indica que la alerta no procede del modelo real.
-- **Momento de envío (modelo v2, con RR):**
-  - un latido se clasifica cuando llega el siguiente, o 3 s después si no llega ninguno, así que `arrhythmia_suspected` llega con **un latido de retraso**;
-  - no se envía durante el calentamiento RR (unos 30 s tras conectar, tras un electrodo suelto o tras una pausa de más de 3 s).
-
-  El formato del mensaje no cambia.
+- **Momento de envío:**
+  - En el modelo **v1** (solo morfología, 252 muestras, activo actualmente), cada latido se clasifica inmediatamente al completar su ventana sin calentamiento RR de 30 s.
+  - En la arquitectura **v2** (con entrada RR), cada latido espera al siguiente o a 3 s por *timeout*, y no alerta durante los 30 s de calentamiento RR.
 
 ### 5.4 Comandos (`CONTROL`)
 ```json

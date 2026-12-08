@@ -17,6 +17,7 @@ enum class ErrorCode : uint8_t {
   LEAD_OFF = 10,
   SIGNAL_SATURATED = 11,
   SIGNAL_NOISY = 12,
+  SENSOR_UNAVAILABLE = 13,
   SAMPLE_BUFFER_OVERFLOW = 20,
   BLE_TX_QUEUE_FULL = 21,
   MODEL_NOT_LOADED = 30,
@@ -45,7 +46,9 @@ size_t encodeEcgPacket(uint8_t* out, size_t capacity, uint16_t seq, uint32_t fir
                        const int16_t* samples, uint8_t count, uint8_t flags);
 
 // Mensajes JSON compactos. Devuelven la longitud escrita (sin '\0') o 0 si no cabe.
-size_t buildStatusJson(char* out, size_t capacity, DeviceState state, ErrorCode error, uint32_t uptimeMs);
+size_t buildStatusJson(char* out, size_t capacity, DeviceState state, ErrorCode error, uint32_t uptimeMs,
+                       int bpm = 0, int rrMs = 0, int rhythmClass = 0,
+                       char beatClass = '\0', float confidence = -1.0f);
 size_t buildAlertJson(char* out, size_t capacity, uint32_t eventId, const char* event, char beatClass,
                       float confidence, uint32_t sampleIndex, bool simulated);
 size_t buildCmdAckJson(char* out, size_t capacity, int32_t cmdId, bool ok, ErrorCode error);
@@ -114,6 +117,8 @@ class EcgPacketizer {
   // Añade una muestra; envía el paquete cuando se llena. false si el envío falló.
   bool push(IBleTransport& tx, uint32_t sampleIndex, int16_t sample, uint8_t flags);
   bool flush(IBleTransport& tx);
+  uint8_t pendingCount() const { return count_; }
+  uint8_t capacity() const { return capacity_; }
   uint16_t seq() const { return seq_; }
   uint32_t droppedPackets() const { return dropped_; }
   uint32_t sentPackets() const { return sent_; }

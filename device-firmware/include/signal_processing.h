@@ -50,6 +50,15 @@ class RPeakDetector {
 // z-score de un latido in situ. Igual que normalization.zscore.
 void zscoreInPlace(float* x, size_t n);
 
+// Valida que una ventana ECG tenga excursión pico-a-pico suficiente (evita amplificar ruido plano).
+bool hasMinimumSignalSpan(const float* x, size_t n, float minSpan);
+
+// Interpreta rigurosamente la salida cuantizada INT8 del modelo:
+// - Verifica si los valores descuantizados ya son probabilidades Softmax ([0,1], suma ~1).
+// - De lo contrario (logits crudos), aplica Softmax numéricamente estable en float.
+bool interpretQuantizedClassification(const int8_t* qValues, size_t n, float scale, int zeroPoint,
+                                      int* bestIndex, float* outConfidence, bool* usedSoftmaxFallback = nullptr);
+
 // Cuantización float -> int8 idéntica a rr_features.quantize_int8 (Python):
 // redondeo "mitad lejos de cero" de x/scale, + zero_point, saturado a [-128, 127].
 int8_t quantizeInt8(float x, float scale, int zeroPoint);

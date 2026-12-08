@@ -119,6 +119,15 @@ static void testJson() {
   buildStatusJson(b, sizeof b, DeviceState::STREAMING, ErrorCode::LEAD_OFF, 60500);
   CHECK(std::string(b) ==
         "{\"v\":1,\"type\":\"status\",\"state\":\"streaming\",\"error_code\":10,\"error\":\"LEAD_OFF\",\"uptime_ms\":60500}");
+  const size_t fullStatusLen =
+      buildStatusJson(b, sizeof b, DeviceState::STREAMING, ErrorCode::OK, 1520, 72, 833, 1, 'N', 0.945f);
+  CHECK(fullStatusLen > 0 && fullStatusLen <= ECG_JSON_MAX_BYTES);
+  CHECK(std::string(b) ==
+        "{\"v\":1,\"type\":\"status\",\"state\":\"streaming\",\"error_code\":0,\"error\":\"OK\",\"uptime_ms\":1520,"
+        "\"bpm\":72,\"rr_ms\":833,\"rhythm_class\":1,\"beat_class\":\"N\",\"confidence\":0.945}");
+  // Sin modelo o sin latido clasificado se omiten beat_class y confidence.
+  buildStatusJson(b, sizeof b, DeviceState::STREAMING, ErrorCode::MODEL_NOT_LOADED, 2000, 75, 800, 1, '\0', -1.0f);
+  CHECK(std::strstr(b, "beat_class") == nullptr && std::strstr(b, "confidence") == nullptr);
   buildAlertJson(b, sizeof b, 42, "arrhythmia_suspected", 'V', 0.91f, 123456, false);
   CHECK(std::string(b) ==
         "{\"v\":1,\"type\":\"alert\",\"event_id\":42,\"event\":\"arrhythmia_suspected\",\"beat_class\":\"V\","
@@ -659,6 +668,350 @@ static void testInferenceFailedStatus() {
   CHECK(okAfter);
 }
 
+// Motor v1 (solo morfología, rrFeatures == 0).
+class RecordingV1Engine : public IInferenceEngine {
+ public:
+  bool begin() override { return true; }
+  bool ready() const override { return true; }
+  size_t inputLength() const override { return 252; }
+  size_t rrFeatures() const override { return 0; }
+  bool classify(const float* beat, size_t len, const float* rr, size_t nRr, InferenceResult* out) override {
+    if (beat == nullptr || len != 252 || rr != nullptr || nRr != 0 || out == nullptr) {
+      ++invalidCalls;
+      return false;
+    }
+    double sum = 0.0;
+    for (size_t i = 0; i < len; ++i) {
+      if (!std::isfinite(beat[i])) {
+        ++invalidCalls;
+        return false;
+      }
+      sum += beat[i];
+    }
+    maxAbsMean = std::fmax(maxAbsMean, std::fabs(sum / static_cast<double>(len)));
+    ++calls;
+    out->classIndex = 2;
+    out->beatClass = 'V';
+    out->confidence = 0.95f;
+    return true;
+  }
+  unsigned calls = 0, invalidCalls = 0;
+  double maxAbsMean = 0.0;
+};
+
+class FlakyV1Engine : public IInferenceEngine {
+ public:
+  bool begin() override { return true; }
+  bool ready() const override { return true; }
+  size_t inputLength() const override { return 252; }
+  size_t rrFeatures() const override { return 0; }
+  bool classify(const float*, size_t len, const float* rr, size_t nRr, InferenceResult* out) override {
+    if (len != 252 || rr != nullptr || nRr != 0 || out == nullptr) return false;
+    if (++calls <= failFirst) return false;
+    out->classIndex = 0;
+    out->beatClass = 'N';
+    out->confidence = 0.98f;
+    return true;
+  }
+  unsigned calls = 0, failFirst = 2;
+};
+
+class LeadOffGapSource : public IEcgSource {
+ public:
+  LeadOffGapSource(unsigned gapStart, unsigned gapEnd, unsigned totalSamples)
+      : inner(ECG_HW_SAMPLE_RATE_HZ, 75.0f, totalSamples / ECG_HW_SAMPLE_RATE_HZ + 1.0f),
+        start(gapStart),
+        end(gapEnd),
+        total(totalSamples) {}
+  bool begin() override { return inner.begin(); }
+  bool read(EcgSample* s) override {
+    if (pos >= total) return false;
+    if (!inner.read(s)) return false;
+    if (pos >= start && pos < end) {
+      s->leadOff = true;
+      s->value = 0.0f;
+    }
+    ++pos;
+    return true;
+  }
+  float sampleRateHz() const override { return inner.sampleRateHz(); }
+  bool isSimulated() const override { return true; }
+  TestPatternSource inner;
+  unsigned start, end, total, pos = 0;
+};
+
+static void testTinyMlV1Flow() {
+  std::printf("V1 flujo inmediato sin calentamiento RR\n");
+  // 1. Ventana de solo 10 s (< 30 s): v1 debe clasificar y alertar sin esperar calentamiento ni siguiente latido.
+  {
+    TestPatternSource src(ECG_HW_SAMPLE_RATE_HZ, 75.0f, 10.0f);
+    MockTransport ble;
+    RecordingV1Engine model;
+    EcgPipeline p(src, ble, model);
+    CHECK(p.begin("V1"));
+    CHECK(p.error() == ErrorCode::OK);
+    ble.connected = true;
+    unsigned firstClassifiedSample = 0;
+    for (unsigned t = 0; t < static_cast<unsigned>(10.0f * ECG_HW_SAMPLE_RATE_HZ) + 100; ++t) {
+      p.poll(t);
+      if (firstClassifiedSample == 0 && p.stats().beatsClassified > 0) firstClassifiedSample = t;
+    }
+    CHECK(model.invalidCalls == 0);
+    CHECK(model.calls >= 8);
+    CHECK(p.stats().beatsClassified == model.calls);
+    CHECK(p.stats().beatsByTimeout == 0);
+    CHECK(model.maxAbsMean < 1e-4);
+    CHECK(firstClassifiedSample > 0 && firstClassifiedSample < static_cast<unsigned>(5.0f * ECG_HW_SAMPLE_RATE_HZ));
+    CHECK(ble.has("\"event\":\"arrhythmia_suspected\""));
+    CHECK(p.currentBpm() > 60 && p.currentBpm() < 95);
+    CHECK(p.currentRrMs() > 600 && p.currentRrMs() < 1000);
+    CHECK(p.currentRhythmClass() != 0);
+    CHECK(p.hasLastBeat() && p.lastBeatClass() == 'V' && p.lastBeatConfidence() > 0.9f);
+    CHECK(ble.statusRead.find("\"beat_class\":\"V\"") != std::string::npos);
+    CHECK(ble.statusRead.find("\"confidence\":0.950") != std::string::npos);
+  }
+
+  // 2. Lead-off rechaza ventanas contaminadas y reanuda al limpiar la ventana.
+  {
+    LeadOffGapSource src(1000, 1250, static_cast<unsigned>(8.0f * ECG_HW_SAMPLE_RATE_HZ));
+    MockTransport ble;
+    RecordingV1Engine model;
+    EcgPipeline p(src, ble, model);
+    CHECK(p.begin("V1_LEAD"));
+    ble.connected = true;
+    for (unsigned t = 0; src.pos < src.total; ++t) p.poll(t);
+    CHECK(model.invalidCalls == 0);
+    CHECK(ble.has("\"event\":\"lead_off\""));
+    CHECK(p.stats().beatsDetected >= model.calls);
+    CHECK(model.calls >= 4);
+  }
+
+  // 3. StubInferenceEngine (MODEL_NOT_LOADED=30) preserva BPM, R-R y ritmo por reglas.
+  {
+    TestPatternSource src(ECG_HW_SAMPLE_RATE_HZ, 75.0f, 6.0f);
+    MockTransport ble;
+    StubInferenceEngine model(0);
+    EcgPipeline p(src, ble, model);
+    CHECK(p.begin("V1_STUB"));
+    CHECK(p.error() == ErrorCode::MODEL_NOT_LOADED);
+    ble.connected = true;
+    for (unsigned t = 0; t < static_cast<unsigned>(6.0f * ECG_HW_SAMPLE_RATE_HZ); ++t) p.poll(t);
+    CHECK(p.stats().beatsClassified == 0);
+    CHECK(p.currentBpm() > 60 && p.currentBpm() < 95);
+    CHECK(p.currentRrMs() > 600 && p.currentRrMs() < 1000);
+    CHECK(p.currentRhythmClass() != 0);
+    CHECK(!p.hasLastBeat());
+    CHECK(ble.statusRead.find("beat_class") == std::string::npos);
+  }
+
+  // 4. Error transitorio INFERENCE_FAILED (31) en flujo v1 se reporta y se despeja al recuperarse.
+  {
+    TestPatternSource src(ECG_HW_SAMPLE_RATE_HZ, 75.0f, 8.0f);
+    MockTransport ble;
+    FlakyV1Engine model;
+    EcgPipeline p(src, ble, model);
+    CHECK(p.begin("V1_FLAKY"));
+    ble.connected = true;
+    bool sawFailed = false;
+    for (unsigned t = 0; t < static_cast<unsigned>(8.0f * ECG_HW_SAMPLE_RATE_HZ); ++t) {
+      p.poll(t);
+      sawFailed = sawFailed || p.error() == ErrorCode::INFERENCE_FAILED;
+    }
+    CHECK(sawFailed);
+    CHECK(model.calls > model.failFirst);
+    CHECK(p.error() == ErrorCode::OK);
+    CHECK(p.stats().beatsClassified == model.calls - model.failFirst);
+    CHECK(ble.count("\"error_code\":31,\"error\":\"INFERENCE_FAILED\"") == 1);
+  }
+}
+
+class FailingSource : public IEcgSource {
+ public:
+  bool begin() override { return false; }
+  bool read(EcgSample*) override {
+    ++readCalls;
+    return false;
+  }
+  float sampleRateHz() const override { return ECG_HW_SAMPLE_RATE_HZ; }
+  bool isSimulated() const override { return false; }
+  unsigned readCalls = 0;
+};
+
+static void testSensorUnavailableBleStatus() {
+  std::printf("S1 SENSOR_UNAVAILABLE (error_code 13) mantiene BLE y STATUS sin ECG\n");
+  FailingSource src;
+  MockTransport ble;
+  StubInferenceEngine model(0);  // Aunque no haya modelo, prevalece SENSOR_UNAVAILABLE (13)
+  EcgPipeline p(src, ble, model);
+  CHECK(p.begin("1A2B"));
+  CHECK(p.state() == DeviceState::ADVERTISING);
+  CHECK(p.error() == ErrorCode::SENSOR_UNAVAILABLE);
+  CHECK(ble.statusRead.find("\"error_code\":13") != std::string::npos);
+  CHECK(ble.statusRead.find("ECG_SENSOR_UNAVAILABLE") != std::string::npos);
+
+  ble.connected = true;
+  p.poll(100);
+  CHECK(p.state() == DeviceState::CONNECTED);
+  CHECK(ble.has("\"state\":\"connected\"") && ble.has("\"error_code\":13"));
+
+  // start_stream se rechaza con error_code 13 y no transmite muestras ECG
+  ble.write("{\"v\":1,\"type\":\"cmd\",\"cmd\":\"start_stream\",\"cmd_id\":1}");
+  CHECK(p.state() == DeviceState::CONNECTED);
+  CHECK(ble.has("\"cmd_id\":1,\"ok\":false,\"error_code\":13"));
+
+  for (unsigned ms = 200; ms <= 2500; ms += 200) p.poll(ms);
+  CHECK(src.readCalls == 0);
+  CHECK(ble.packets.empty());
+  CHECK(ble.count("\"error_code\":13,\"error\":\"ECG_SENSOR_UNAVAILABLE\"") >= 2);
+}
+
+static void testSessionTelemetryClearedOnStopAndDisconnect() {
+  std::printf("S2 stop_stream y desconexión limpian BPM y beat_class obsoletos\n");
+  TestPatternSource src(ECG_HW_SAMPLE_RATE_HZ, 75.0f, 16.0f);
+  MockTransport ble;
+  RecordingV1Engine model;
+  EcgPipeline p(src, ble, model);
+  CHECK(p.begin("1A2B"));
+  ble.mtuValue = 247;
+  ble.connected = true;
+  p.poll(1);
+  ble.write("{\"v\":1,\"type\":\"cmd\",\"cmd\":\"start_stream\",\"cmd_id\":1}");
+  for (unsigned t = 2; t < static_cast<unsigned>(8.0f * ECG_HW_SAMPLE_RATE_HZ); ++t) p.poll(t);
+  CHECK(p.currentBpm() > 0);
+  CHECK(p.hasLastBeat());
+  CHECK(ble.statusRead.find("\"beat_class\"") != std::string::npos);
+
+  ble.write("{\"v\":1,\"type\":\"cmd\",\"cmd\":\"stop_stream\",\"cmd_id\":2}");
+  CHECK(p.state() == DeviceState::CONNECTED);
+  CHECK(p.currentBpm() == 0);
+  CHECK(!p.hasLastBeat());
+  CHECK(ble.statusRead.find("\"beat_class\"") == std::string::npos);
+  CHECK(ble.statusRead.find("\"bpm\"") == std::string::npos);
+
+  ble.write("{\"v\":1,\"type\":\"cmd\",\"cmd\":\"start_stream\",\"cmd_id\":3}");
+  for (unsigned t = static_cast<unsigned>(8.0f * ECG_HW_SAMPLE_RATE_HZ);
+       t < static_cast<unsigned>(16.0f * ECG_HW_SAMPLE_RATE_HZ); ++t) {
+    p.poll(t);
+  }
+  CHECK(p.currentBpm() > 0 && p.hasLastBeat());
+
+  ble.connected = false;
+  p.poll(6000);
+  CHECK(p.state() == DeviceState::ADVERTISING);
+  CHECK(p.currentBpm() == 0);
+  CHECK(!p.hasLastBeat());
+  CHECK(ble.statusRead.find("\"beat_class\"") == std::string::npos);
+  CHECK(ble.statusRead.find("\"bpm\"") == std::string::npos);
+}
+
+static void testStaleTelemetryAndQuantizationGuard() {
+  std::printf("S3 caducidad telemetry (>=4s), span mínimo y Softmax/logits INT8\n");
+  // 1. Validar guard de amplitud mínima en ventana de latido
+  float flatNoise[8] = {0.1f, -0.1f, 0.2f, -0.1f, 0.0f, 0.1f, -0.05f, 0.15f};
+  CHECK(!hasMinimumSignalSpan(flatNoise, 8, 1.0f));
+  float qrsWave[8] = {-2.0f, 0.0f, 12.0f, 25.0f, -6.0f, 0.0f, 1.0f, 0.0f};
+  CHECK(hasMinimumSignalSpan(qrsWave, 8, 1.0f));
+
+  // 2. Validar interpretQuantizedClassification con Softmax INT8 ya calibrado
+  {
+    const int8_t probsQ[4] = {-128, -128, 102, -102};  // sum dequant ~ 1.0
+    int idx = -1;
+    float conf = 0.0f;
+    bool usedSoftmax = true;
+    CHECK(interpretQuantizedClassification(probsQ, 4, 0.00390625f, -128, &idx, &conf, &usedSoftmax));
+    CHECK(!usedSoftmax);
+    CHECK(idx == 2);
+    CHECK(conf > 0.89f && conf < 0.91f);
+  }
+
+  // 3. Validar interpretQuantizedClassification con logits INT8 crudos (requiere fallback Softmax)
+  {
+    const int8_t logitsQ[4] = {-30, 0, 40, -10};
+    int idx = -1;
+    float conf = 0.0f;
+    bool usedSoftmax = false;
+    CHECK(interpretQuantizedClassification(logitsQ, 4, 0.1f, 0, &idx, &conf, &usedSoftmax));
+    CHECK(usedSoftmax);
+    CHECK(idx == 2);
+    CHECK(conf > 0.97f && conf <= 1.0f);
+  }
+
+  // 4. Caducidad automática en EcgPipeline cuando cesan latidos >= ECG_TELEMETRY_STALE_MS
+  TestPatternSource src(ECG_HW_SAMPLE_RATE_HZ, 75.0f, 8.0f);
+  MockTransport ble;
+  RecordingV1Engine model;
+  EcgPipeline p(src, ble, model);
+  CHECK(p.begin("STALE"));
+  ble.connected = true;
+  p.poll(1);
+  ble.write("{\"v\":1,\"type\":\"cmd\",\"cmd\":\"start_stream\",\"cmd_id\":1}");
+  for (unsigned t = 2; t < static_cast<unsigned>(6.0f * ECG_HW_SAMPLE_RATE_HZ); ++t) {
+    p.poll(t);
+  }
+  CHECK(p.currentBpm() > 0 && p.hasLastBeat());
+
+  // Avanza el reloj más allá de ECG_TELEMETRY_STALE_MS sin nuevas muestras/latidos
+  p.poll(10000);
+  CHECK(p.currentBpm() == 0);
+  CHECK(p.currentRrMs() == 0);
+  CHECK(p.currentRhythmClass() == 0);
+  CHECK(!p.hasLastBeat());
+  CHECK(ble.statusRead.find("\"bpm\"") == std::string::npos);
+  CHECK(ble.statusRead.find("\"beat_class\"") == std::string::npos);
+}
+
+class TrickleSource : public IEcgSource {
+ public:
+  bool begin() override { return true; }
+  bool read(EcgSample* out) override {
+    if (pending == 0) return false;
+    --pending;
+    *out = EcgSample{value, false, false};
+    value = static_cast<int16_t>((value + 17) % 400);
+    return true;
+  }
+  float sampleRateHz() const override { return ECG_HW_SAMPLE_RATE_HZ; }
+  bool isSimulated() const override { return true; }
+  unsigned pending = 0;
+  int16_t value = 10;
+};
+
+static void testBoundedBlePacketBurstAndPeriodicFlush() {
+  std::printf("S4 empaquetado BLE acotado (<= %u muestras) y vaciado periódico <= %u ms\n",
+              static_cast<unsigned>(ECG_MAX_NOTIFY_SAMPLES),
+              static_cast<unsigned>(ECG_NOTIFY_MAX_INTERVAL_MS));
+  TrickleSource src;
+  MockTransport ble;
+  StubInferenceEngine model(0);
+  EcgPipeline p(src, ble, model);
+  CHECK(p.begin("PKT"));
+  ble.mtuValue = 247;
+  ble.connected = true;
+  p.poll(1);
+  ble.write("{\"v\":1,\"type\":\"cmd\",\"cmd\":\"start_stream\",\"cmd_id\":1}");
+
+  // 1. Llegan 45 muestras juntas con MTU=247: debe dividir en paquetes <= 18 y retener 9 pendientes
+  src.pending = 45;
+  p.poll(10);
+  CHECK(ble.packets.size() == 2);
+  CHECK(ble.packets[0][8] == ECG_MAX_NOTIFY_SAMPLES);
+  CHECK(ble.packets[1][8] == ECG_MAX_NOTIFY_SAMPLES);
+
+  // 2. Sin muestras nuevas, antes de 50 ms no vacía; al cumplirse >= 50 ms vacía las 9 pendientes
+  p.poll(55);
+  CHECK(ble.packets.size() == 2);
+  p.poll(62);
+  CHECK(ble.packets.size() == 3);
+  CHECK(ble.packets[2][8] == 9);
+
+  // 3. Al detener, cualquier muestra pendiente se vacía de inmediato sin perder continuidad
+  src.pending = 5;
+  p.poll(70);
+  ble.write("{\"v\":1,\"type\":\"cmd\",\"cmd\":\"stop_stream\",\"cmd_id\":2}");
+  CHECK(ble.packets.size() == 4);
+  CHECK(ble.packets[3][8] == 5);
+}
+
 int main() {
   testGoldenPacket();
   testMtu();
@@ -675,6 +1028,11 @@ int main() {
   testQuantizationParity();
   testPipelineRrParity();
   testInferenceFailedStatus();
+  testTinyMlV1Flow();
+  testSensorUnavailableBleStatus();
+  testSessionTelemetryClearedOnStopAndDisconnect();
+  testStaleTelemetryAndQuantizationGuard();
+  testBoundedBlePacketBurstAndPeriodicFlush();
   std::printf(g_failures ? "\n%d FALLOS\n" : "\nTODAS LAS PRUEBAS HOST OK\n", g_failures);
   return g_failures ? 1 : 0;
 }

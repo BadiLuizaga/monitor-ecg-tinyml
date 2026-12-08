@@ -11,6 +11,8 @@
 // puede reordenarlas respecto al modelo Keras.
 #if defined(ECG_HAVE_TFLM) && ECG_HAVE_TFLM
 
+#include <cmath>
+
 #include "generated/model_config.h"
 #include "generated/model_data.h"
 #include "inference.h"
@@ -34,28 +36,44 @@ tflite::MicroInterpreter* g_interpreter = nullptr;
 }  // namespace
 
 bool TflmInferenceEngine::begin() {
+  ready_ = false;
+  g_interpreter = nullptr;
   const tflite::Model* model = tflite::GetModel(g_ecg_model_data);
-  if (model->version() != TFLITE_SCHEMA_VERSION) return false;
+  if (model == nullptr || model->version() != TFLITE_SCHEMA_VERSION) return false;
   // Operadores que usa el modelo (ver ai-model/models/export_report.json).
   static tflite::MicroMutableOpResolver<9> resolver;
-  resolver.AddConv2D();
-  resolver.AddMaxPool2D();
-  resolver.AddMean();
-  resolver.AddFullyConnected();
-  resolver.AddSoftmax();
-  resolver.AddReshape();
-  resolver.AddExpandDims();
-  resolver.AddConcatenation();
+  static bool resolverInit = false;
+  if (!resolverInit) {
+    resolver.AddConv2D();
+    resolver.AddMaxPool2D();
+    resolver.AddMean();
+    resolver.AddFullyConnected();
+    resolver.AddSoftmax();
+    resolver.AddReshape();
+    resolver.AddExpandDims();
+    resolver.AddConcatenation();
+    resolverInit = true;
+  }
   static tflite::MicroInterpreter interpreter(model, resolver, g_arena, sizeof g_arena);
   if (interpreter.AllocateTensors() != kTfLiteOk) return false;  // arena insuficiente u op faltante
-  g_interpreter = &interpreter;
   const TfLiteTensor* beat = interpreter.input(ECG_MODEL_BEAT_INPUT_INDEX);
-  ready_ = beat->type == kTfLiteInt8 && beat->bytes == ECG_MODEL_INPUT_LENGTH;
+  const TfLiteTensor* outT = interpreter.output(0);
+  bool ok = beat != nullptr && beat->type == kTfLiteInt8 && beat->bytes == ECG_MODEL_INPUT_LENGTH &&
+            beat->params.scale > 0.0f &&
+            std::fabs(beat->params.scale - ECG_MODEL_INPUT_SCALE) <= 1e-5f * ECG_MODEL_INPUT_SCALE &&
+            beat->params.zero_point == ECG_MODEL_INPUT_ZERO_POINT &&
+            outT != nullptr && outT->type == kTfLiteInt8 && outT->bytes == ECG_MODEL_NUM_CLASSES &&
+            outT->params.scale > 0.0f &&
+            std::fabs(outT->params.scale - ECG_MODEL_OUTPUT_SCALE) <= 1e-5f * ECG_MODEL_OUTPUT_SCALE &&
+            outT->params.zero_point == ECG_MODEL_OUTPUT_ZERO_POINT;
 #ifdef ECG_MODEL_HAS_RR_INPUT
   const TfLiteTensor* rr = interpreter.input(ECG_MODEL_RR_INPUT_INDEX);
-  ready_ = ready_ && rr->type == kTfLiteInt8 && rr->bytes == ECG_MODEL_RR_FEATURES;
+  ok = ok && rr != nullptr && rr->type == kTfLiteInt8 && rr->bytes == ECG_MODEL_RR_FEATURES;
 #endif
-  return ready_;
+  if (!ok) return false;
+  g_interpreter = &interpreter;
+  ready_ = true;
+  return true;
 }
 
 size_t TflmInferenceEngine::inputLength() const { return ECG_MODEL_INPUT_LENGTH; }
@@ -74,27 +92,41 @@ size_t TflmInferenceEngine::arenaUsedBytes() const {
 
 bool TflmInferenceEngine::classify(const float* beat, size_t length, const float* rr, size_t rrCount,
                                    InferenceResult* out) {
-  if (!ready_ || length != ECG_MODEL_INPUT_LENGTH || out == nullptr) return false;
+  if (!ready_ || g_interpreter == nullptr || beat == nullptr || length != ECG_MODEL_INPUT_LENGTH ||
+      out == nullptr) {
+    return false;
+  }
   TfLiteTensor* in = g_interpreter->input(ECG_MODEL_BEAT_INPUT_INDEX);
-  for (size_t i = 0; i < length; ++i)
+  if (in == nullptr || in->type != kTfLiteInt8 || in->bytes != ECG_MODEL_INPUT_LENGTH) return false;
+  for (size_t i = 0; i < length; ++i) {
+    if (!std::isfinite(beat[i])) return false;
     in->data.int8[i] = quantizeInt8(beat[i], ECG_MODEL_INPUT_SCALE, ECG_MODEL_INPUT_ZERO_POINT);
+  }
 #ifdef ECG_MODEL_HAS_RR_INPUT
   if (rr == nullptr || rrCount != ECG_MODEL_RR_FEATURES) return false;
   TfLiteTensor* rin = g_interpreter->input(ECG_MODEL_RR_INPUT_INDEX);
-  for (size_t i = 0; i < rrCount; ++i)
+  if (rin == nullptr || rin->type != kTfLiteInt8 || rin->bytes != ECG_MODEL_RR_FEATURES) return false;
+  for (size_t i = 0; i < rrCount; ++i) {
+    if (!std::isfinite(rr[i])) return false;
     rin->data.int8[i] = quantizeInt8(rr[i], ECG_MODEL_RR_SCALE, ECG_MODEL_RR_ZERO_POINT);
+  }
 #else
   (void)rr;
   (void)rrCount;
 #endif
   if (g_interpreter->Invoke() != kTfLiteOk) return false;
   const TfLiteTensor* o = g_interpreter->output(0);
+  if (o == nullptr || o->type != kTfLiteInt8 || o->bytes != ECG_MODEL_NUM_CLASSES) return false;
+  const float outScale = o->params.scale > 0.0f ? o->params.scale : ECG_MODEL_OUTPUT_SCALE;
+  const int outZp = o->params.scale > 0.0f ? o->params.zero_point : ECG_MODEL_OUTPUT_ZERO_POINT;
   int best = 0;
-  for (int k = 1; k < ECG_MODEL_NUM_CLASSES; ++k)
-    if (o->data.int8[k] > o->data.int8[best]) best = k;
+  float conf = 0.0f;
+  if (!interpretQuantizedClassification(o->data.int8, ECG_MODEL_NUM_CLASSES, outScale, outZp, &best, &conf)) {
+    return false;
+  }
   out->classIndex = best;
   out->beatClass = ECG_MODEL_CLASSES[best];
-  out->confidence = (o->data.int8[best] - ECG_MODEL_OUTPUT_ZERO_POINT) * ECG_MODEL_OUTPUT_SCALE;
+  out->confidence = conf;
   return true;
 }
 

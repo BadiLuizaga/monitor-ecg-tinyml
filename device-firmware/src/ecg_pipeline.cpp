@@ -50,12 +50,47 @@ static_assert(ECG_MODEL_RR_WARMUP_MIN_RR == ECG_RR_WARMUP_MIN_RR, "RR: warmup_mi
 static_assert(ECG_MODEL_RR_WARMUP_S == ECG_RR_WARMUP_S, "RR: warmup_s");
 #endif
 
+bool EcgPipeline::usesRrInput() const {
+#ifdef ECG_MODEL_HAS_RR_INPUT
+  return model_.rrFeatures() > 0;
+#else
+  // El modelo v1 exportado tiene rrFeatures() == 0; solo se activa la ruta RR si un modelo
+  // futuro o un motor de prueba declara explícitamente entradas RR.
+  return model_.rrFeatures() != 0;
+#endif
+}
+
 bool EcgPipeline::begin(const char* deviceId) {
   deviceId_ = deviceId ? deviceId : "";
+  sampleIndex_ = 0;
+  validSinceSample_ = 0;
+  pendingCount_ = 0;
+  lastStatusReadMs_ = 0;
+  lastStatusNotifyMs_ = 0;
+  lastEcgFlushMs_ = 0;
+  lastSourceOverflowCount_ = src_.overflowCount();
+  lastBeatTimeMs_ = 0;
+  lastInferenceTimeMs_ = 0;
+  lastSaturatedSample_ = 0;
+  hasSaturatedSample_ = false;
+  packetizerMtu_ = ECG_DEFAULT_MTU;
+  currentBpm_ = 0;
+  currentRrMs_ = 0;
+  currentRhythmClass_ = 0;
+  lastBeatClass_ = '\0';
+  lastBeatConfidence_ = -1.0f;
+  hasLastBeat_ = false;
+  lastRPeakSample_ = 0;
+  rrCount_ = 0;
+  rrHead_ = 0;
   const float fs = src_.sampleRateHz();
   before_ = windowBefore(fs);
   after_ = windowAfter(fs);
-  bool ok = src_.begin() && filter_.init(ECG_FILTER_SOS, ECG_FILTER_NUM_SECTIONS) && detector_.init(fs);
+  sensorAvailable_ = src_.begin();
+  bool ok = filter_.init(ECG_FILTER_SOS, ECG_FILTER_NUM_SECTIONS) && detector_.init(fs);
+  if (!sensorAvailable_) {
+    error_ = baseError_ = ErrorCode::SENSOR_UNAVAILABLE;
+  }
   rr_.init(fs);
   alerts_.init(fs);
   packetizer_.reset();
@@ -76,9 +111,11 @@ bool EcgPipeline::begin(const char* deviceId) {
 #endif
   if (ok && (!model_.begin() || model_.inputLength() != before_ + after_ ||
              (model_.rrFeatures() != 0 && model_.rrFeatures() != ECG_RR_NUM_FEATURES))) {
-    // El dispositivo sigue transmitiendo ECG, pero sin clasificación.
-    error_ = ErrorCode::MODEL_NOT_LOADED;
-    baseError_ = error_;
+    // El dispositivo sigue transmitiendo ECG, pero sin clasificación (sin ocultar SENSOR_UNAVAILABLE).
+    if (sensorAvailable_) {
+      error_ = ErrorCode::MODEL_NOT_LOADED;
+      baseError_ = error_;
+    }
   }
 
   // Nombre "ECG-TINYML-<id>" (ble_spec.md §2). Un id inválido no se trunca en
@@ -103,44 +140,116 @@ void EcgPipeline::syncConnection() {
   if (connected == wasConnected_) return;
   wasConnected_ = connected;
   if (connected) {
-    packetizer_.setMtu(ble_.mtu());
+    packetizerMtu_ = ble_.mtu();
+    packetizer_.setMtu(packetizerMtu_);
     if (state_ != DeviceState::ERROR) setState(DeviceState::CONNECTED);
   } else {
     // Pérdida de conexión: se deja de transmitir y se vuelve a anunciar. La
     // app reconecta con backoff y reinicia su receptor. La congestión de la
     // cola de transmisión era de la conexión anterior.
     packetizer_.reset();
+    lastEcgFlushMs_ = nowMs_;
+    resetBeatTelemetry();
     statusPending_ = false;
     txFull_ = false;
     error_ = currentError();
     if (state_ != DeviceState::ERROR) setState(DeviceState::ADVERTISING);
+    else updateStatusReadValue();
   }
+}
+
+void EcgPipeline::resetBeatTelemetry() {
+  pendingCount_ = 0;
+  rr_.reset();
+  currentBpm_ = 0;
+  currentRrMs_ = 0;
+  currentRhythmClass_ = 0;
+  lastBeatClass_ = '\0';
+  lastBeatConfidence_ = -1.0f;
+  hasLastBeat_ = false;
+  lastRPeakSample_ = 0;
+  lastBeatTimeMs_ = 0;
+  lastInferenceTimeMs_ = 0;
+  rrCount_ = 0;
+  rrHead_ = 0;
 }
 
 void EcgPipeline::poll(uint32_t nowMs) {
   nowMs_ = nowMs;
   syncConnection();
+  // Mantener MTU sincronizado con NimBLE aunque la negociación llegue tras onConnect/START_STREAM
+  if (wasConnected_ && ble_.mtu() != packetizerMtu_ && ble_.mtu() >= ECG_DEFAULT_MTU) {
+    packetizerMtu_ = ble_.mtu();
+    packetizer_.setMtu(packetizerMtu_);
+  }
+  // Caducidad de métricas cuando dejan de detectarse latidos recientes o clasificaciones válidas
+  if (wasConnected_ && (currentBpm_ > 0 || currentRrMs_ > 0 || currentRhythmClass_ != 0) &&
+      (nowMs_ - lastBeatTimeMs_ > ECG_TELEMETRY_STALE_MS)) {
+    currentBpm_ = 0;
+    currentRrMs_ = 0;
+    currentRhythmClass_ = 0;
+    rrCount_ = 0;
+    rrHead_ = 0;
+    lastRPeakSample_ = 0;
+  }
+  if (hasLastBeat_ && (nowMs_ - lastInferenceTimeMs_ > ECG_TELEMETRY_STALE_MS)) {
+    hasLastBeat_ = false;
+    lastBeatClass_ = '\0';
+    lastBeatConfidence_ = -1.0f;
+  }
   if (statusPending_ && wasConnected_) sendStatus();  // reintento tras una notificación fallida
   if (nowMs_ - lastStatusReadMs_ >= ECG_STATUS_READ_REFRESH_MS) updateStatusReadValue();
-  if (state_ == DeviceState::ERROR) return;
+  // En streaming (o si falta el sensor), emite telemetría STATUS periódica (>= 1 Hz)
+  if (wasConnected_ && (state_ == DeviceState::STREAMING || !sensorAvailable_) &&
+      (nowMs_ - lastStatusNotifyMs_ >= ECG_STATUS_NOTIFY_INTERVAL_MS)) {
+    sendStatus();
+  }
+  if (state_ == DeviceState::ERROR || !sensorAvailable_) return;
 
   // Acota el trabajo por llamada para no bloquear la pila BLE.
   EcgSample s;
   for (int i = 0; i < 64 && src_.read(&s); ++i) processSample(s);
+
+  // Vaciado periódico acotado (<= ECG_NOTIFY_MAX_INTERVAL_MS) para evitar retener
+  // muestras en cola cuando un bloque parcial aún no completa ECG_MAX_NOTIFY_SAMPLES.
+  if (wasConnected_ && state_ == DeviceState::STREAMING && packetizer_.pendingCount() > 0 &&
+      (nowMs_ - lastEcgFlushMs_ >= ECG_NOTIFY_MAX_INTERVAL_MS)) {
+    const uint32_t sentBefore = packetizer_.sentPackets();
+    const uint32_t droppedBefore = packetizer_.droppedPackets();
+    packetizer_.flush(ble_);
+    stats_.packetsDropped = packetizer_.droppedPackets();
+    if (packetizer_.droppedPackets() != droppedBefore) setTxFull(true);
+    else if (packetizer_.sentPackets() != sentBefore) setTxFull(false);
+    lastEcgFlushMs_ = nowMs_;
+  }
 }
 
 void EcgPipeline::processSample(const EcgSample& s) {
+  const uint32_t srcOvf = src_.overflowCount();
+  const bool hadOverflow = (srcOvf > lastSourceOverflowCount_);
+  if (hadOverflow) {
+    sampleIndex_ += (srcOvf - lastSourceOverflowCount_);
+    lastSourceOverflowCount_ = srcOvf;
+  }
+
   const uint32_t idx = sampleIndex_++;
   ++stats_.samples;
 
+  if (s.saturated) {
+    lastSaturatedSample_ = idx;
+    hasSaturatedSample_ = true;
+  }
+
   if (s.leadOff != leadOff_) {
     leadOff_ = s.leadOff;
+    // Descarta lo pendiente y reinicia métricas RR/BPM e inferencia al cambiar lead-off
+    // antes de notificar el nuevo STATUS para no emitir valores obsoletos.
+    resetBeatTelemetry();
     refreshError();  // LEAD_OFF tiene la máxima prioridad: siempre cambia y se notifica
     if (leadOff_) sendAlert("lead_off", '-', 0.0f, idx);
-    // Igual que simulate_device (Python): se descarta lo pendiente y se
-    // reinician los RR en ambos flancos.
-    pendingCount_ = 0;
-    rr_.reset();
+  }
+  if (s.leadOff || hadOverflow) {
+    validSinceSample_ = idx + 1;
   }
 
   if (state_ == DeviceState::STREAMING) {
@@ -148,10 +257,16 @@ void EcgPipeline::processSample(const EcgSample& s) {
     if (s.leadOff) flags |= ECG_FLAG_LEAD_OFF;
     if (s.saturated) flags |= ECG_FLAG_SATURATED;
     if (src_.isSimulated()) flags |= ECG_FLAG_SIMULATED;
+    if (hadOverflow) {
+      flags |= ECG_FLAG_SOURCE_OVERFLOW;
+    }
     const uint32_t sentBefore = packetizer_.sentPackets();
     const uint32_t droppedBefore = packetizer_.droppedPackets();
     packetizer_.push(ble_, idx, s.value, flags);
     stats_.packetsDropped = packetizer_.droppedPackets();
+    if (packetizer_.sentPackets() != sentBefore || packetizer_.droppedPackets() != droppedBefore) {
+      lastEcgFlushMs_ = nowMs_;
+    }
     // D3: un paquete no encolado activa BLE_TX_QUEUE_FULL; el primero que sí
     // se encola lo desactiva. Solo se notifica en las transiciones.
     if (packetizer_.droppedPackets() != droppedBefore) setTxFull(true);
@@ -161,25 +276,80 @@ void EcgPipeline::processSample(const EcgSample& s) {
   // Cadena de clasificación (en cuentas de ADC: el z-score elimina la ganancia).
   const float y = filter_.process(static_cast<float>(s.value));
   ring_[idx & (ECG_BEAT_RING_SIZE - 1)] = y;
-  // Mismo orden que simulate_device (Python). El latido k recibe su RR del
-  // RrFeatureTracker al llegar el k+1 o tras ECG_RR_MAX_S (retraso de un
-  // latido); su ventana se copia en cuanto está completa, sin depender del
-  // buffer circular.
+
+  const bool useRr = usesRrInput();
   uint32_t r = 0;
   RrBeat b;
   if (detector_.process(y, &r) && !leadOff_) {  // 2. detección
     ++stats_.beatsDetected;
-    if (rr_.onBeat(r, &b)) attachRr(b, false);
-    uint32_t pr = 0;
-    if (rr_.pendingIndex(&pr) && pr == r) enqueue(r);
+
+    // Cálculo biomédico independiente de intervalo RR, BPM y ritmo heurístico
+    if (lastRPeakSample_ != 0 && r > lastRPeakSample_) {
+      const float diffSamples = static_cast<float>(r - lastRPeakSample_);
+      const float rrMs = (diffSamples / src_.sampleRateHz()) * 1000.0f;
+      if (rrMs >= 300.0f && rrMs <= 2000.0f) {  // Rango fisiológico 30 a 200 BPM
+        currentRrMs_ = static_cast<int>(rrMs + 0.5f);
+        rrIntervalsMs_[rrHead_] = rrMs;
+        rrHead_ = (rrHead_ + 1) % 5;
+        if (rrCount_ < 5) ++rrCount_;
+
+        float sum = 0.0f;
+        float mn = rrIntervalsMs_[0];
+        float mx = rrIntervalsMs_[0];
+        for (int i = 0; i < rrCount_; ++i) {
+          sum += rrIntervalsMs_[i];
+          if (rrIntervalsMs_[i] < mn) mn = rrIntervalsMs_[i];
+          if (rrIntervalsMs_[i] > mx) mx = rrIntervalsMs_[i];
+        }
+        const float avg = sum / static_cast<float>(rrCount_);
+        if (avg > 0.0f) {
+          lastBeatTimeMs_ = nowMs_;
+          currentBpm_ = static_cast<int>((60000.0f / avg) + 0.5f);
+          // Requiere al menos 4 intervalos y >= 2 saltos > 20% respecto al promedio para evitar
+          // que un único artefacto aislado fije "Irregular" sobre un ritmo regular.
+          int deviantCount = 0;
+          for (int i = 0; i < rrCount_; ++i) {
+            if (std::fabs(rrIntervalsMs_[i] - avg) / avg > 0.20f) ++deviantCount;
+          }
+          const float var = (mx - mn) / avg;
+          // Clasificación heurística de ritmo (código 0-4 de referencia)
+          if (rrCount_ >= 4 && var > 0.20f && deviantCount >= 2) {
+            currentRhythmClass_ = 4;  // Arritmia (irregularidad sostenida > 20%)
+          } else if (currentBpm_ > 100) {
+            currentRhythmClass_ = 2;  // Taquicardia
+          } else if (currentBpm_ < 60) {
+            currentRhythmClass_ = 3;  // Bradicardia
+          } else {
+            currentRhythmClass_ = 1;  // Normal
+          }
+        }
+      }
+    }
+    lastRPeakSample_ = r;
+
+    if (useRr) {
+      // Flujo v2 (morfología + RR): espera al siguiente latido o timeout de 3 s
+      if (rr_.onBeat(r, &b)) attachRr(b, false);
+      uint32_t pr = 0;
+      if (rr_.pendingIndex(&pr) && pr == r) enqueue(r);
+    } else if (r >= before_ && (r - before_) >= validSinceSample_) {
+      // Flujo v1 (solo morfología, 252 muestras): encola de inmediato sin esperar RR ni 30 s
+      enqueue(r);
+      PendingBeat& entry = pending_[pendingCount_ - 1];
+      entry.hasRr = true;
+      entry.rr.rIndex = r;
+      entry.rr.warm = true;
+      entry.timeout = false;
+    }
   }
-  if (!leadOff_ && rr_.onTimeout(idx, &b)) attachRr(b, true);  // 3. timeout
+  if (useRr && !leadOff_ && rr_.onTimeout(idx, &b)) attachRr(b, true);  // 3. timeout (solo v2)
   const size_t len = before_ + after_;
   for (size_t k = 0; k < pendingCount_;) {  // 4. copiar ventanas completas
     PendingBeat& e = pending_[k];
     if (!e.hasWindow && idx + 1 >= e.r + after_) {
-      if (e.r < before_ || idx + 1 - (e.r - before_) > ECG_BEAT_RING_SIZE) {
-        removeAt(k);  // ventana no disponible
+      if (e.r < before_ || idx + 1 - (e.r - before_) > ECG_BEAT_RING_SIZE ||
+          (!useRr && (e.r - before_) < validSinceSample_)) {
+        removeAt(k);  // ventana incompleta, expirada o con muestras de lead-off
         continue;
       }
       for (size_t i = 0; i < len; ++i) e.window[i] = ring_[(e.r - before_ + i) & (ECG_BEAT_RING_SIZE - 1)];
@@ -187,7 +357,7 @@ void EcgPipeline::processSample(const EcgSample& s) {
     }
     ++k;
   }
-  while (pendingCount_ > 0 && pending_[0].hasWindow && pending_[0].hasRr) {  // 5. clasificar
+  while (pendingCount_ > 0 && pending_[0].hasWindow && (!useRr || pending_[0].hasRr)) {  // 5. clasificar
     handleBeat(pending_[0]);
     removeAt(0);
   }
@@ -222,17 +392,38 @@ void EcgPipeline::handleBeat(PendingBeat& e) {
   const RrBeat& b = e.rr;
   const uint32_t rIndex = e.r;
   const size_t len = before_ + after_;
+  if (len == 0) return;
+  for (size_t i = 0; i < len; ++i) {
+    if (!std::isfinite(e.window[i])) return;
+  }
+  const uint32_t winStart = rIndex >= before_ ? (rIndex - static_cast<uint32_t>(before_)) : 0;
+  const uint32_t winEnd = rIndex + static_cast<uint32_t>(after_);
+  if (hasSaturatedSample_ && lastSaturatedSample_ >= winStart && lastSaturatedSample_ <= winEnd) {
+    return;  // Rechaza ventanas contaminadas por saturación del ADC
+  }
+  // Evita que z-score amplifique ruido plano o de amplitud despreciable como latido válido
+  if (!hasMinimumSignalSpan(e.window, len, 1.0f)) {
+    return;
+  }
   zscoreInPlace(e.window, len);
   if (!model_.ready()) return;
+  const bool useRr = usesRrInput();
   InferenceResult res;
-  if (!model_.classify(e.window, len, b.features, model_.rrFeatures(), &res)) {
+  if (!model_.classify(e.window, len, useRr ? b.features : nullptr,
+                       useRr ? model_.rrFeatures() : 0, &res)) {
     setInferenceFailed(true);  // D5: se refleja en STATUS
     return;
   }
   setInferenceFailed(false);  // error transitorio: se borra con la siguiente inferencia correcta
+  lastBeatClass_ = res.beatClass;
+  lastBeatConfidence_ = res.confidence;
+  hasLastBeat_ = true;
+  lastInferenceTimeMs_ = nowMs_;
   ++stats_.beatsClassified;
-  if (e.timeout) ++stats_.beatsByTimeout;
-  if (!b.warm) return;  // calentamiento RR: se clasifica, pero no se alerta
+  if (useRr) {
+    if (e.timeout) ++stats_.beatsByTimeout;
+    if (!b.warm) return;  // calentamiento RR: solo aplica cuando el modelo usa entrada RR (v2)
+  }
   const AlertDecision d = alerts_.onBeat(res.beatClass, res.confidence, rIndex);
   if (d.raise) sendAlert("arrhythmia_suspected", d.beatClass, d.confidence, d.sampleIndex);
 }
@@ -254,15 +445,24 @@ void EcgPipeline::onControlWrite(const uint8_t* data, size_t len) {
   }
   switch (c.cmd) {
     case Command::START_STREAM:
+      if (!sensorAvailable_) {
+        sendAck(c.cmdId, false, ErrorCode::SENSOR_UNAVAILABLE);
+        sendStatus();
+        return;
+      }
       if (ble_.mtu() < ECG_MIN_MTU_FOR_JSON) {
         sendAck(c.cmdId, false, ErrorCode::MTU_TOO_SMALL);
         return;
       }
-      packetizer_.setMtu(ble_.mtu());
+      packetizerMtu_ = ble_.mtu();
+      packetizer_.setMtu(packetizerMtu_);
+      lastEcgFlushMs_ = nowMs_;
+      resetBeatTelemetry();
       setState(DeviceState::STREAMING);
       break;
     case Command::STOP_STREAM:
       packetizer_.flush(ble_);
+      resetBeatTelemetry();
       txFull_ = false;  // sin stream no hay paquetes que puedan despejarlo
       error_ = currentError();
       setState(DeviceState::CONNECTED);
@@ -312,18 +512,27 @@ void EcgPipeline::setInferenceFailed(bool failed) {
 void EcgPipeline::updateStatusReadValue() {
   // D6: el valor de lectura de STATUS se refresca cada ECG_STATUS_READ_REFRESH_MS
   // para que uptime_ms no quede congelado en la última notificación.
+  const bool emitBeat = hasLastBeat_ && model_.ready() && !leadOff_;
   char buf[ECG_JSON_MAX_BYTES + 1];
-  const size_t n = buildStatusJson(buf, sizeof buf, state_, error_, nowMs_);
+  const size_t n = buildStatusJson(buf, sizeof buf, state_, error_, nowMs_,
+                                   currentBpm_, currentRrMs_, currentRhythmClass_,
+                                   emitBeat ? lastBeatClass_ : '\0',
+                                   emitBeat ? lastBeatConfidence_ : -1.0f);
   if (n) ble_.setReadValue(Characteristic::STATUS, reinterpret_cast<const uint8_t*>(buf), n);
   lastStatusReadMs_ = nowMs_;
 }
 
 void EcgPipeline::sendStatus() {
+  const bool emitBeat = hasLastBeat_ && model_.ready() && !leadOff_;
   char buf[ECG_JSON_MAX_BYTES + 1];
-  const size_t n = buildStatusJson(buf, sizeof buf, state_, error_, nowMs_);
+  const size_t n = buildStatusJson(buf, sizeof buf, state_, error_, nowMs_,
+                                   currentBpm_, currentRrMs_, currentRhythmClass_,
+                                   emitBeat ? lastBeatClass_ : '\0',
+                                   emitBeat ? lastBeatConfidence_ : -1.0f);
   if (n == 0) return;
   ble_.setReadValue(Characteristic::STATUS, reinterpret_cast<const uint8_t*>(buf), n);
   lastStatusReadMs_ = nowMs_;
+  lastStatusNotifyMs_ = nowMs_;
   if (!ble_.isConnected()) return;
   // Si la cola está llena (justo cuando se informa BLE_TX_QUEUE_FULL), el
   // STATUS se reintenta en el siguiente poll() con el estado de ese momento.

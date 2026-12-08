@@ -14,7 +14,7 @@
     "version": {"type": "integer", "const": 1},
     "error_code": {
       "type": "integer",
-      "enum": [0, 10, 11, 12, 20, 21, 30, 31, 32, 40, 41, 42, 50],
+      "enum": [0, 10, 11, 12, 13, 20, 21, 30, 31, 32, 40, 41, 42, 50],
       "description": "Ver error_codes en protocol_config.json"
     },
     "device_info": {
@@ -37,7 +37,7 @@
     },
     "status": {
       "type": "object",
-      "description": "Caracteristica STATUS (read/notify): estado y errores del dispositivo.",
+      "description": "Caracteristica STATUS (read/notify): estado, errores y telemetria periodica del dispositivo.",
       "required": ["v", "type", "state", "error_code", "error", "uptime_ms"],
       "properties": {
         "v": {"$ref": "#/$defs/version"},
@@ -46,7 +46,12 @@
         "error_code": {"$ref": "#/$defs/error_code"},
         "error": {"type": "string"},
         "uptime_ms": {"type": "integer", "minimum": 0},
-        "battery_pct": {"type": ["integer", "null"], "description": "Opcional; solo si el hardware lo permite"}
+        "battery_pct": {"type": ["integer", "null"], "description": "Opcional; solo si el hardware lo permite"},
+        "bpm": {"type": "integer", "minimum": 0, "description": "Opcional; frecuencia cardiaca estimada por intervalos RR en el dispositivo"},
+        "rr_ms": {"type": "integer", "minimum": 0, "description": "Opcional; ultimo intervalo RR valido en milisegundos"},
+        "rhythm_class": {"type": "integer", "minimum": 0, "maximum": 4, "description": "Opcional; codigo heuristico de ritmo (0=No clasificado, 1=Normal, 2=Taquicardia, 3=Bradicardia, 4=Irregular)"},
+        "beat_class": {"type": "string", "enum": ["N", "S", "V", "F", "Q"], "description": "Opcional; ultima clase TinyML inferida. Omitido si no hay modelo o aun no hay latidos"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1, "description": "Opcional; confianza [0, 1] de la ultima inferencia TinyML"}
       }
     },
     "alert": {

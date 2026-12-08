@@ -10,7 +10,7 @@ class ComponenteInsigniaSimulacion extends StatelessWidget {
 
   const ComponenteInsigniaSimulacion({
     super.key,
-    this.etiqueta = 'DATOS SIMULADOS / DEMO',
+    this.etiqueta = 'DATOS SIMULADOS',
   });
 
   @override

@@ -46,7 +46,6 @@ abstract interface class IClienteBle {
   Future<int> solicitarMtu(String dispositivoId, int mtuDeseado);
 
   /// Descubre los servicios y características expuestos por el periférico GATT.
-  /// Retorna un mapa con los UUIDs de características descubiertas disponibles.
   Future<List<String>> descubrirCaracteristicas(
     String dispositivoId,
     String serviceUuid,
@@ -74,4 +73,7 @@ abstract interface class IClienteBle {
     List<int> bytes, {
     bool sinRespuesta = false,
   });
+
+  /// Solicita al sistema Android activar el adaptador Bluetooth mediante el diálogo del sistema.
+  Future<bool> solicitarEncenderBluetooth();
 }

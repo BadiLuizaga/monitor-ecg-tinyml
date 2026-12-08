@@ -79,6 +79,7 @@
     "LEAD_OFF": 10,
     "SIGNAL_SATURATED": 11,
     "SIGNAL_NOISY": 12,
+    "SENSOR_UNAVAILABLE": 13,
     "SAMPLE_BUFFER_OVERFLOW": 20,
     "BLE_TX_QUEUE_FULL": 21,
     "MODEL_NOT_LOADED": 30,
@@ -96,6 +97,18 @@
     "V": "Ectopico ventricular",
     "F": "Fusion",
     "Q": "Desconocido / marcapasos"
+  },
+  "status_telemetry": {
+    "notify_interval_ms": 1000,
+    "optional_fields": ["battery_pct", "bpm", "rr_ms", "rhythm_class", "beat_class", "confidence"],
+    "_note_inference": "beat_class y confidence se incluyen en STATUS solo cuando el modelo esta cargado y existe al menos un latido valido clasificado; se omiten si MODEL_NOT_LOADED o aun no hay latidos.",
+    "rhythm_classes": {
+      "0": "No clasificado",
+      "1": "Normal",
+      "2": "Taquicardia",
+      "3": "Bradicardia",
+      "4": "Irregular"
+    }
   },
   "reconnect_policy": {
     "initial_delay_s": 1.0,

@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 typedef ControladorTema = ThemeController;
 
 class ThemeController extends ChangeNotifier {
-  ThemeMode _themeMode = ThemeMode.light;
+  ThemeMode _themeMode = ThemeMode.dark;
 
   ThemeMode get themeMode => _themeMode;
 

@@ -116,7 +116,7 @@ class ComponenteTarjetaAlerta extends StatelessWidget {
                       Icon(Icons.check_rounded, size: 16, color: luxury.acentoCoral),
                       const SizedBox(width: 6),
                       Text(
-                        'Confirmar localmente (ack_alert demo)',
+                        'Confirmar alerta (ack_alert)',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,

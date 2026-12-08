@@ -145,6 +145,53 @@ void main() {
       expect(domain.isStreaming, isTrue);
       expect(domain.isOk, isTrue);
       expect(domain.isLeadOff, isFalse);
+      expect(domain.beatClass, isNull);
+      expect(domain.confidence, isNull);
+    });
+
+    test('Decodifica status completo con beat_class, confidence, bpm, rr_ms y rhythm_class', () {
+      final json = {
+        'v': 1,
+        'type': 'status',
+        'state': 'streaming',
+        'error_code': 0,
+        'error': 'OK',
+        'uptime_ms': 4200,
+        'bpm': 74,
+        'rr_ms': 810,
+        'rhythm_class': 1,
+        'beat_class': 'N',
+        'confidence': 0.945,
+      };
+
+      final dto = StatusDto.fromJson(json);
+      expect(dto.bpm, equals(74));
+      expect(dto.rrMs, equals(810));
+      expect(dto.rhythmClass, equals(1));
+      expect(dto.beatClass, equals('N'));
+      expect(dto.confidence, closeTo(0.945, 0.0001));
+
+      final domain = dto.toDomain();
+      expect(domain.beatClass, equals('N'));
+      expect(domain.confidence, closeTo(0.945, 0.0001));
+      expect(domain.isSensorUnavailable, isFalse);
+    });
+
+    test('Decodifica status con error 13 SENSOR_UNAVAILABLE sin beat_class', () {
+      final json = {
+        'v': 1,
+        'type': 'status',
+        'state': 'error',
+        'error_code': BleProtocolConstants.errorSensorUnavailable,
+        'error': 'ECG_SENSOR_UNAVAILABLE',
+        'uptime_ms': 300,
+      };
+
+      final dto = StatusDto.fromJson(json);
+      final domain = dto.toDomain();
+      expect(domain.errorCode, equals(13));
+      expect(domain.isSensorUnavailable, isTrue);
+      expect(domain.beatClass, isNull);
     });
 
     test('Decodifica cmd_ack exitoso de sample_messages.json', () {

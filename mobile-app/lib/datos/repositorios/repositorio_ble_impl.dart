@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 
 import '../../dominio/entidades/dispositivo_cardio_alert.dart';
 import '../../dominio/entidades/estado_conexion_ble.dart';
@@ -9,6 +10,7 @@ import '../../nucleo/constantes/constantes_protocolo_ble.dart';
 import '../modelos/mensajes_ble_dto.dart';
 import '../servicios/cliente_ble_interfaz.dart';
 import '../servicios/cliente_flutter_blue_plus.dart';
+import '../servicios/servicio_permisos_ble.dart';
 
 /// Implementación del repositorio de Bluetooth Low Energy (BLE) bajo Clean Architecture.
 ///
@@ -19,6 +21,7 @@ import '../servicios/cliente_flutter_blue_plus.dart';
 /// y perro guardián (watchdog) de 3 segundos para el flujo de ECG.
 class RepositorioBleImpl implements RepositorioBle {
   final IClienteBle _cliente;
+  final IServicioPermisosBle _servicioPermisos;
   final Duration Function(int intento) _estrategiaBackoff;
   final Duration _timeoutWatchdog;
 
@@ -69,17 +72,20 @@ class RepositorioBleImpl implements RepositorioBle {
   bool _recepcionEcgActiva = false;
   int _intentoReconexionActual = 0;
   bool _reconexionEnProgreso = false;
+  bool _conexionEnProgreso = false;
+  bool _escaneoEnProgreso = false;
 
   // Mapa de dispositivos descubiertos indexados por MAC/ID para evitar duplicados
   final Map<String, DispositivoCardioAlert> _dispositivosMap = {};
 
   RepositorioBleImpl({
     IClienteBle? cliente,
+    IServicioPermisosBle? servicioPermisos,
     Duration Function(int intento)? estrategiaBackoff,
-    Duration timeoutWatchdog = BleProtocolConstants.linkTimeout,
+    this._timeoutWatchdog = BleProtocolConstants.linkTimeout,
   })  : _cliente = cliente ?? ClienteFlutterBluePlus.crear(),
-        _estrategiaBackoff = estrategiaBackoff ?? backoffPorDefecto,
-        _timeoutWatchdog = timeoutWatchdog {
+        _servicioPermisos = servicioPermisos ?? ServicioPermisosBle(),
+        _estrategiaBackoff = estrategiaBackoff ?? backoffPorDefecto {
     _inicializarObservadores();
   }
 
@@ -204,48 +210,103 @@ class RepositorioBleImpl implements RepositorioBle {
   @override
   Future<bool> solicitarPermisos() async {
     _actualizarEstado(EstadoConexionBle.solicitandoPermisos);
-    final disponible = await verificarDisponibilidad();
-    return disponible;
+    final concedidos = await _servicioPermisos.solicitarPermisos();
+    if (!concedidos) {
+      if (await _servicioPermisos.permanentementeDenegado) {
+        _ultimoError = _servicioPermisos.ultimoMensajeEstado ??
+            'Permisos Bluetooth denegados de forma permanente. Active "Dispositivos cercanos" en los Ajustes del sistema.';
+      } else {
+        _ultimoError = _servicioPermisos.ultimoMensajeEstado ??
+            'Permisos de Bluetooth o ubicación denegados por el usuario.';
+      }
+      _actualizarEstado(EstadoConexionBle.errorConexion);
+      return false;
+    }
+
+    final soportado = await _cliente.esSoportado;
+    if (!soportado) {
+      _ultimoError = 'El dispositivo no cuenta con hardware BLE';
+      _actualizarEstado(EstadoConexionBle.noDisponible);
+      return false;
+    }
+
+    final encendido = await _cliente.estaEncendido;
+    if (!encendido) {
+      _ultimoError = 'Bluetooth apagado en ajustes';
+      _actualizarEstado(EstadoConexionBle.apagado);
+      final encendio = await _cliente.solicitarEncenderBluetooth();
+      if (!encendio) {
+        return false;
+      }
+    }
+
+    _actualizarEstado(EstadoConexionBle.desconectado);
+    return true;
   }
 
   @override
   Future<void> iniciarEscaneo({
     Duration tiempoLimite = const Duration(seconds: 10),
   }) async {
-    final disponible = await verificarDisponibilidad();
-    if (!disponible) return;
-
-    _dispositivosMap.clear();
-    _dispositivosController.add([]);
-    _actualizarEstado(EstadoConexionBle.escaneando);
-
-    await _subResultadosEscaneo?.cancel();
-    _subResultadosEscaneo = _cliente.flujoResultadosEscaneo.listen((lista) {
-      for (final dev in lista) {
-        // Prevención de duplicados: actualiza RSSI y último visto si ya existe
-        _dispositivosMap[dev.id] = dev;
-      }
-      final listaActualizada = _dispositivosMap.values.toList();
-      _dispositivosController.add(listaActualizada);
-
-      if (listaActualizada.isNotEmpty && _estadoActual == EstadoConexionBle.escaneando) {
-        _actualizarEstado(EstadoConexionBle.dispositivoEncontrado);
-      }
-    });
-
+    if (_escaneoEnProgreso || _estadoActual == EstadoConexionBle.escaneando) {
+      return;
+    }
+    _escaneoEnProgreso = true;
     try {
-      await _cliente.iniciarEscaneo(
-        serviceUuid: BleProtocolConstants.serviceUuid,
-        tiempoLimite: tiempoLimite,
+      // Comprobar el estado de los permisos antes de iniciar el escaneo
+      final yaConcedidos = await _servicioPermisos.permisosConcedidos;
+      if (!yaConcedidos) {
+        final permisosOk = await solicitarPermisos();
+        if (!permisosOk) {
+          // Bloquea el escaneo si faltan permisos de sistema
+          return;
+        }
+      } else {
+        final disponible = await verificarDisponibilidad();
+        if (!disponible) return;
+      }
+
+      _dispositivosMap.clear();
+      _dispositivosController.add([]);
+      _actualizarEstado(EstadoConexionBle.escaneando);
+
+      await _subResultadosEscaneo?.cancel();
+      _subResultadosEscaneo = _cliente.flujoResultadosEscaneo.listen(
+        (lista) {
+          for (final dev in lista) {
+            // Prevención de duplicados: actualiza RSSI y último visto si ya existe
+            _dispositivosMap[dev.id] = dev;
+          }
+          final listaActualizada = _dispositivosMap.values.toList();
+          _dispositivosController.add(listaActualizada);
+
+          if (listaActualizada.isNotEmpty && _estadoActual == EstadoConexionBle.escaneando) {
+            _actualizarEstado(EstadoConexionBle.dispositivoEncontrado);
+          }
+        },
+        onError: (error) {
+          _ultimoError = 'Error durante el escaneo BLE: $error';
+          _actualizarEstado(EstadoConexionBle.errorConexion);
+        },
       );
-    } catch (e) {
-      _ultimoError = 'Error al iniciar escaneo BLE: $e';
-      _actualizarEstado(EstadoConexionBle.errorConexion);
+
+      try {
+        await _cliente.iniciarEscaneo(
+          serviceUuid: BleProtocolConstants.serviceUuid,
+          tiempoLimite: tiempoLimite,
+        );
+      } catch (e) {
+        _ultimoError = 'Error al iniciar escaneo BLE: $e';
+        _actualizarEstado(EstadoConexionBle.errorConexion);
+      }
+    } finally {
+      _escaneoEnProgreso = false;
     }
   }
 
   @override
   Future<void> detenerEscaneo() async {
+    _escaneoEnProgreso = false;
     await _cliente.detenerEscaneo();
     await _subResultadosEscaneo?.cancel();
     _subResultadosEscaneo = null;
@@ -261,25 +322,38 @@ class RepositorioBleImpl implements RepositorioBle {
 
   @override
   Future<bool> conectar(DispositivoCardioAlert dispositivo) async {
-    // Evita conexiones simultáneas al mismo dispositivo si ya está conectado
+    // Evita conexiones simultáneas mientras ya hay un intento o sesión activa en el mismo dispositivo
+    if (_conexionEnProgreso) {
+      return false;
+    }
     if (_dispositivoConectado?.id == dispositivo.id &&
         _estadoActual == EstadoConexionBle.conectado) {
       return true;
     }
 
-    _desconexionVoluntaria = false;
-    cancelarReconexion();
-    await detenerEscaneo();
-    _actualizarEstado(EstadoConexionBle.conectando);
-    _ultimoError = null;
+    _conexionEnProgreso = true;
+    try {
+      // Si había otro periférico conectado, cerrar su enlace limpiamente antes de reconectar
+      if (_dispositivoConectado != null && _dispositivoConectado!.id != dispositivo.id) {
+        await desconectar();
+      }
 
-    final exito = await _ejecutarFlujoConexion(dispositivo);
-    if (exito) {
-      _ultimoDispositivoConectado = dispositivo;
-      _actualizarEstado(EstadoConexionBle.conectado);
-      return true;
+      _desconexionVoluntaria = false;
+      cancelarReconexion();
+      await detenerEscaneo();
+      _actualizarEstado(EstadoConexionBle.conectando);
+      _ultimoError = null;
+
+      final exito = await _ejecutarFlujoConexion(dispositivo);
+      if (exito) {
+        _ultimoDispositivoConectado = dispositivo;
+        _actualizarEstado(EstadoConexionBle.conectado);
+        return true;
+      }
+      return false;
+    } finally {
+      _conexionEnProgreso = false;
     }
-    return false;
   }
 
   Future<bool> _ejecutarFlujoConexion(DispositivoCardioAlert dispositivo) async {
@@ -366,6 +440,21 @@ class RepositorioBleImpl implements RepositorioBle {
         return false;
       }
 
+      // 4b. Lectura inicial de STATUS (estado operativo inicial del monitor)
+      try {
+        final statusBytes = await _cliente.leerCaracteristica(
+          dispositivo.id,
+          BleProtocolConstants.serviceUuid,
+          BleProtocolConstants.statusCharUuid,
+        );
+        if (statusBytes.isNotEmpty && !_flujoEstadoJsonController.isClosed) {
+          _flujoEstadoJsonController.add(utf8.decode(statusBytes));
+        }
+      } catch (e) {
+        // Registro no bloqueante si el estado inicial se transmite vía notificación posterior
+        debugPrint('[CardioAlert BLE] Lectura inicial de STATUS: $e');
+      }
+
       // 5. Suscripción a notificaciones GATT
       final streamEcg = await _cliente.suscribirNotificaciones(
         dispositivo.id,
@@ -402,6 +491,14 @@ class RepositorioBleImpl implements RepositorioBle {
       });
 
       _dispositivoConectado = dispositivo;
+
+      // 6. Inicio normativo de streaming tras suscripciones exitosas (ble_spec.md §3)
+      try {
+        await enviarComandoControl('{"v":1,"type":"cmd","cmd":"start_stream","cmd_id":1}');
+      } catch (e) {
+        debugPrint('[CardioAlert BLE] Envío inicial de start_stream: $e');
+      }
+
       return true;
     } catch (e) {
       _ultimoError = 'Fallo durante el enlace GATT: $e';
@@ -589,6 +686,15 @@ class RepositorioBleImpl implements RepositorioBle {
       _limpiarSuscripcionesConexion();
       _actualizarEstado(EstadoConexionBle.desconectado);
     }
+  }
+
+  @override
+  Future<bool> solicitarEncenderBluetooth() async {
+    final encendio = await _cliente.solicitarEncenderBluetooth();
+    if (encendio) {
+      await verificarDisponibilidad();
+    }
+    return encendio;
   }
 
   @override

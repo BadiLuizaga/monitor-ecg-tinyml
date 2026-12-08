@@ -59,6 +59,9 @@ abstract interface class RepositorioBle {
   /// Desconecta voluntariamente el dispositivo y libera suscripciones GATT.
   Future<void> desconectar();
 
+  /// Solicita al sistema Android activar el adaptador Bluetooth.
+  Future<bool> solicitarEncenderBluetooth();
+
   /// Envía un comando JSON a través de la característica CONTROL (Write).
   Future<bool> enviarComandoControl(String comandoJson);
 

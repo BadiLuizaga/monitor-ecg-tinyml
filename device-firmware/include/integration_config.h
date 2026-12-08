@@ -40,6 +40,13 @@
 
 // Cada cuánto se refresca el valor de lectura de STATUS (uptime_ms).
 #define ECG_STATUS_READ_REFRESH_MS 100
+// Cada cuánto se notifica STATUS mientras hay streaming activo (>= 1 Hz).
+#define ECG_STATUS_NOTIFY_INTERVAL_MS 1000
+// Caducidad de BPM, RR, ritmo y última clase TinyML si no hay latidos válidos (ms).
+#define ECG_TELEMETRY_STALE_MS 4000u
+// Máximo de muestras por notificación BLE (~50 ms a 360 Hz) y periodo máx. de vaciado.
+#define ECG_MAX_NOTIFY_SAMPLES 18u
+#define ECG_NOTIFY_MAX_INTERVAL_MS 50u
 
 #define ECG_FLAG_LEAD_OFF 1
 #define ECG_FLAG_SOURCE_OVERFLOW 2

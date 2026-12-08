@@ -53,6 +53,7 @@ abstract final class BleProtocolConstants {
   static const int errorLeadOff = 10;
   static const int errorSignalSaturated = 11;
   static const int errorSignalNoisy = 12;
+  static const int errorSensorUnavailable = 13;
   static const int errorSampleBufferOverflow = 20;
   static const int errorBleTxQueueFull = 21;
   static const int errorModelNotLoaded = 30;

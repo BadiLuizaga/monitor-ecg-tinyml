@@ -28,3 +28,5 @@ communication/simulator/captures/
 # --- Asistentes y agentes locales ---
 .agents/
 
+mobile-app/android/build/
+serial_log.txt

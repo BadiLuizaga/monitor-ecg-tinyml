@@ -142,6 +142,11 @@ class StatusDto {
   final String error;
   final int uptimeMs;
   final int? batteryPct;
+  final int? bpm;
+  final int? rrMs;
+  final int? rhythmClass;
+  final String? beatClass;
+  final double? confidence;
 
   const StatusDto({
     required this.version,
@@ -150,6 +155,11 @@ class StatusDto {
     required this.error,
     required this.uptimeMs,
     this.batteryPct,
+    this.bpm,
+    this.rrMs,
+    this.rhythmClass,
+    this.beatClass,
+    this.confidence,
   });
 
   factory StatusDto.fromJson(Map<String, dynamic> json) {
@@ -171,6 +181,11 @@ class StatusDto {
       error: json['error'] as String,
       uptimeMs: json['uptime_ms'] as int,
       batteryPct: json['battery_pct'] as int?,
+      bpm: json['bpm'] as int?,
+      rrMs: json['rr_ms'] as int? ?? json['rr'] as int?,
+      rhythmClass: json['rhythm_class'] as int? ?? json['clase'] as int?,
+      beatClass: json['beat_class'] as String?,
+      confidence: (json['confidence'] as num?)?.toDouble(),
     );
   }
 
@@ -181,6 +196,11 @@ class StatusDto {
       error: error,
       uptimeMs: uptimeMs,
       batteryPct: batteryPct,
+      bpm: bpm,
+      rrMs: rrMs,
+      rhythmClass: rhythmClass,
+      beatClass: beatClass,
+      confidence: confidence,
     );
   }
 }

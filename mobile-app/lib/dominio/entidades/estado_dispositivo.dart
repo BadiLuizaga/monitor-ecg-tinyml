@@ -6,6 +6,11 @@ class DeviceStatus {
   final String error;
   final int uptimeMs;
   final int? batteryPct;
+  final int? bpm;
+  final int? rrMs;
+  final int? rhythmClass;
+  final String? beatClass;
+  final double? confidence;
 
   const DeviceStatus({
     required this.state,
@@ -13,17 +18,23 @@ class DeviceStatus {
     required this.error,
     required this.uptimeMs,
     this.batteryPct,
+    this.bpm,
+    this.rrMs,
+    this.rhythmClass,
+    this.beatClass,
+    this.confidence,
   });
 
   bool get isStreaming => state == 'streaming';
   bool get isConnected => state == 'connected' || state == 'streaming';
   bool get isError => state == 'error' || errorCode != 0;
   bool get isLeadOff => errorCode == 10;
+  bool get isSensorUnavailable => errorCode == 13;
   bool get isOk => errorCode == 0;
 
   @override
   String toString() =>
-      'DeviceStatus(state: $state, errCode: $errorCode, err: $error, uptime: $uptimeMs ms, bat: $batteryPct)';
+      'DeviceStatus(state: $state, errCode: $errorCode, err: $error, uptime: $uptimeMs ms, bpm: $bpm, rr: $rrMs, class: $rhythmClass, beat: $beatClass, conf: $confidence)';
 
   @override
   bool operator ==(Object other) =>
@@ -34,7 +45,12 @@ class DeviceStatus {
           errorCode == other.errorCode &&
           error == other.error &&
           uptimeMs == other.uptimeMs &&
-          batteryPct == other.batteryPct;
+          batteryPct == other.batteryPct &&
+          bpm == other.bpm &&
+          rrMs == other.rrMs &&
+          rhythmClass == other.rhythmClass &&
+          beatClass == other.beatClass &&
+          confidence == other.confidence;
 
   @override
   int get hashCode =>
@@ -42,7 +58,12 @@ class DeviceStatus {
       errorCode.hashCode ^
       error.hashCode ^
       uptimeMs.hashCode ^
-      batteryPct.hashCode;
+      batteryPct.hashCode ^
+      bpm.hashCode ^
+      rrMs.hashCode ^
+      rhythmClass.hashCode ^
+      beatClass.hashCode ^
+      confidence.hashCode;
 }
 
 class CommandAck {

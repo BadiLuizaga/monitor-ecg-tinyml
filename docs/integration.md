@@ -9,13 +9,13 @@ Qué está listo, qué falta y cómo conectar el software al ESP32 real.
 | Ruta MIT-BIH → modelo int8 → archivos C++ | ✅ Implementado y ejecutado | `ai-model/models/*_report.json`, `device-firmware/*/generated/` |
 | Protocolo BLE v1 (Python) | ✅ Implementado y probado | `communication/tests/` |
 | Simulador del dispositivo | ✅ Implementado y probado (**simulación**) | `mock_ecg_device.py selftest` |
-| Lógica del firmware (C++) | ✅ Compilada y probada en PC; **sin compilar para ESP32** | `device-firmware/test/host/` |
-| Fuente de señal del firmware | 🔶 Solo simulada (`TestPatternSource`) | — |
-| Transporte BLE del ESP32 | 🔶 Base portable lista y probada en PC (`QueuedBleTransport`, cola SPSC de `CONTROL`); `Esp32BleTransport` (NimBLE) **implementado y compilado para ESP32 (E2); sin flashear, sin probar sobre radio** | `include/ble_transport.h`, `src/esp32/`, `test/host/` |
-| Proyecto de compilación ESP32 | ✅ `[env:cardioalert]` (`esp32dev`) **compila** (versiones fijadas resueltas en E:, §6.2/§6.4); sin flashear | `device-firmware/platformio.ini`, §6 |
-| Adquisición real (ADC/front-end) | ❌ Pendiente de especificaciones | interfaz `IEcgSource`, `hardware_config.h` |
-| Inferencia TFLM en el ESP32 | 🔶 Compilada y ejecutada en PC (T1 no aprobada: ±1 LSB no se cumple; clases 1007/1007). **Sin compilar para ESP32** | `src/inference_tflm.cpp`, `test/tflm/` |
-| App móvil | Contrato definido | `shared/protocol/communication_contract.md` |
+| Lógica del firmware (C++) | ✅ Compilada y probada en PC | `device-firmware/test/host/` |
+| Fuente de señal del firmware | ✅ Implementada adquisición real AD8232 (`Ad8232EcgSource`, `esp_timer` a 360 Hz) | `device-firmware/src/esp32/ad8232_ecg_source.cpp` |
+| Transporte BLE del ESP32 | ✅ `Esp32BleTransport` (NimBLE 2.1.0) implementado | `include/ble_transport.h`, `src/esp32/` |
+| Proyecto de compilación ESP32 | ✅ `[env:cardioalert]` (`esp32dev`) **compila exitosamente** (`firmware.bin`) | `device-firmware/platformio.ini` |
+| Adquisición real (ADC/front-end) | 🔶 Driver completado en software; **pines físicos en banco pendientes de confirmación** | `Ad8232EcgSource`, `hardware_config.h` |
+| Inferencia TFLM en el ESP32 | 🔶 Infraestructura C++ lista (`inference_tflm.cpp`); actualmente opera `StubInferenceEngine` con estado explícito `MODEL_NOT_LOADED` | `src/inference.h`, `src/inference_tflm.cpp` |
+| App móvil Flutter | ✅ Implementada en Clean Architecture, sin datos demo; consume ECG_DATA binario y telemetría STATUS | `mobile-app/` |
 
 ### Entrada RR y memoria del firmware (modelo v2)
 

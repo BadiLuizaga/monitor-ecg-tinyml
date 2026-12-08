@@ -1,26 +1,16 @@
 import 'package:flutter/material.dart';
 import '../../nucleo/tema/tema_luxury_extension.dart';
 
-/// Barra de navegación inferior minimalista estilo iOS Premium.
-///
-/// Características exactas según la especificación:
-/// - Forma de cápsula horizontal con bordes redondeados completos.
-/// - Fondo blanco (#FFFFFF) en Pearl Luxury (o superficie elevada de alta gama en Obsidian).
-/// - Sombra exterior suave y refinada.
-/// - Cinco posiciones distribuidas uniformemente:
-///   1. Inicio: icono de cuadrícula (grid) + etiqueta "Inicio".
-///   2. Métricas: icono de gráfico + etiqueta "Métricas".
-///   3. Botón central prominente: corazón blanco dentro de círculo azul intenso (#477BFA)
-///      con halo/círculo exterior azul muy claro.
-///   4. Historial: icono de calendario + etiqueta "Historial".
-///   5. Perfil: icono de usuario/persona + etiqueta "Perfil".
-/// - Estados:
-///   - Inactivos: gris claro elegante (#9E9E9E / #8A8F9B).
-///   - Activos: azul intenso (#477BFA).
-/// - El botón central mantiene siempre su diseño circular distintivo y resalta
-///   ligeramente de la geometría de la barra sin invadir el contenido.
+/// Barra de navegación inferior fiel a la imagen de referencia:
+/// Fondo negro azulado oscuro con borde sutil, superficie azul grafito.
+/// 5 pestañas:
+/// 1. Inicio (casa)
+/// 2. Monitor (ECG con onda)
+/// 3. Dispositivos (Bluetooth en círculo azul prominente)
+/// 4. Historial (calendario)
+/// 5. Ajustes (engranaje)
 class BarraNavegacionIosPremium extends StatelessWidget {
-  /// Índice actualmente activo (0: Inicio, 1: Métricas, 2: Monitor/Corazón, 3: Historial, 4: Perfil).
+  /// Índice actualmente activo (0: Inicio, 1: Monitor, 2: Dispositivos, 3: Historial, 4: Ajustes).
   final int indiceSeleccionado;
   final ValueChanged<int> alSeleccionar;
 
@@ -30,20 +20,17 @@ class BarraNavegacionIosPremium extends StatelessWidget {
     required this.alSeleccionar,
   });
 
-  // Azul característico de la referencia oficial
-  static const Color azulPrincipal = Color(0xFF477BFA);
-  static const Color azulHaloClaro = Color(0xFFE8EFFF);
+  static const Color azulElectrico = Color(0xFF2563EB);
+  static const Color azulCian = Color(0xFF00D2FF);
 
   @override
   Widget build(BuildContext context) {
     final luxury = context.luxury;
     final esOscuro = luxury.esOscuro;
 
-    // Colores adaptados respetando el diseño blanco/cápsula
-    final colorFondo = esOscuro ? const Color(0xFF181B20) : Colors.white;
-    final colorBorde = esOscuro ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.05);
-    final colorInactivo = esOscuro ? const Color(0xFF7A8291) : const Color(0xFF9E9E9E);
-    final colorHalo = esOscuro ? azulPrincipal.withValues(alpha: 0.20) : azulHaloClaro;
+    final colorFondo = esOscuro ? const Color(0xFF131A29) : Colors.white;
+    final colorBorde = esOscuro ? const Color(0xFF232E44) : const Color(0xFFE2E8F0);
+    final colorInactivo = esOscuro ? const Color(0xFF8E9BAE) : const Color(0xFF94A3B8);
 
     return Container(
       height: 68,
@@ -51,19 +38,13 @@ class BarraNavegacionIosPremium extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         color: colorFondo,
-        borderRadius: BorderRadius.circular(36),
+        borderRadius: BorderRadius.circular(34),
         border: Border.all(color: colorBorde, width: 1.0),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: esOscuro ? 0.35 : 0.07),
-            blurRadius: 20,
-            spreadRadius: 1,
-            offset: const Offset(0, 8),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: esOscuro ? 0.15 : 0.03),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
+            color: Colors.black.withValues(alpha: esOscuro ? 0.40 : 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -72,31 +53,29 @@ class BarraNavegacionIosPremium extends StatelessWidget {
         children: [
           // 1. Inicio (casa)
           _ElementoPestana(
-            icono: indiceSeleccionado == 0 ? Icons.home_rounded : Icons.home_outlined,
+            icono: Icons.home_rounded,
             etiqueta: 'Inicio',
             seleccionado: indiceSeleccionado == 0,
             colorInactivo: colorInactivo,
-            colorActivo: azulPrincipal,
+            colorActivo: azulCian,
             esOscuro: esOscuro,
             alPresionar: () => alSeleccionar(0),
           ),
 
-          // 2. Métricas (gráfico)
+          // 2. Monitor (ECG con onda)
           _ElementoPestana(
-            icono: Icons.bar_chart_rounded,
-            etiqueta: 'Métricas',
+            icono: Icons.show_chart_rounded,
+            etiqueta: 'Monitor',
             seleccionado: indiceSeleccionado == 1,
             colorInactivo: colorInactivo,
-            colorActivo: azulPrincipal,
+            colorActivo: azulCian,
             esOscuro: esOscuro,
             alPresionar: () => alSeleccionar(1),
           ),
 
-          // 3. Botón Central (Corazón blanco en círculo azul)
-          _BotonCentralCorazon(
+          // 3. Botón Central Dispositivos BLE (Bluetooth en círculo azul)
+          _BotonCentralBluetooth(
             seleccionado: indiceSeleccionado == 2,
-            colorHalo: colorHalo,
-            colorAzul: azulPrincipal,
             alPresionar: () => alSeleccionar(2),
           ),
 
@@ -106,22 +85,61 @@ class BarraNavegacionIosPremium extends StatelessWidget {
             etiqueta: 'Historial',
             seleccionado: indiceSeleccionado == 3,
             colorInactivo: colorInactivo,
-            colorActivo: azulPrincipal,
+            colorActivo: azulCian,
             esOscuro: esOscuro,
             alPresionar: () => alSeleccionar(3),
           ),
 
-          // 5. Perfil (usuario)
+          // 5. Ajustes (engranaje)
           _ElementoPestana(
-            icono: Icons.person_outline_rounded,
-            etiqueta: 'Perfil',
+            icono: Icons.settings_outlined,
+            etiqueta: 'Ajustes',
             seleccionado: indiceSeleccionado == 4,
             colorInactivo: colorInactivo,
-            colorActivo: azulPrincipal,
+            colorActivo: azulCian,
             esOscuro: esOscuro,
             alPresionar: () => alSeleccionar(4),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _BotonCentralBluetooth extends StatelessWidget {
+  final bool seleccionado;
+  final VoidCallback alPresionar;
+
+  const _BotonCentralBluetooth({
+    required this.seleccionado,
+    required this.alPresionar,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: alPresionar,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        width: 50,
+        height: 50,
+        decoration: BoxDecoration(
+          color: const Color(0xFF2563EB),
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF2563EB).withValues(alpha: seleccionado ? 0.6 : 0.35),
+              blurRadius: seleccionado ? 12 : 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+          border: seleccionado ? Border.all(color: const Color(0xFF00D2FF), width: 1.5) : null,
+        ),
+        child: const Icon(
+          Icons.bluetooth_rounded,
+          color: Colors.white,
+          size: 26,
+        ),
       ),
     );
   }
@@ -198,71 +216,6 @@ class _ElementoPestana extends StatelessWidget {
                     ),
                   ),
                 ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Botón central prominente: Círculo exterior azul claro + Círculo interior azul intenso + Corazón blanco.
-class _BotonCentralCorazon extends StatelessWidget {
-  final bool seleccionado;
-  final Color colorHalo;
-  final Color colorAzul;
-  final VoidCallback alPresionar;
-
-  const _BotonCentralCorazon({
-    required this.seleccionado,
-    required this.colorHalo,
-    required this.colorAzul,
-    required this.alPresionar,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: 'Monitor ECG',
-      selected: seleccionado,
-      button: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: alPresionar,
-        child: Container(
-          width: 58,
-          height: 58,
-          alignment: Alignment.center,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            width: seleccionado ? 54 : 50,
-            height: seleccionado ? 54 : 50,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: colorHalo,
-              boxShadow: [
-                BoxShadow(
-                  color: colorAzul.withValues(alpha: seleccionado ? 0.35 : 0.20),
-                  blurRadius: seleccionado ? 12 : 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Center(
-              child: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colorAzul,
-                ),
-                child: const Icon(
-                  Icons.favorite_rounded,
-                  color: Colors.white,
-                  size: 20,
-                ),
               ),
             ),
           ),

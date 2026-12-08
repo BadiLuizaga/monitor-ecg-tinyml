@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import '../../dominio/entidades/dispositivo_cardio_alert.dart';
+import '../../dominio/entidades/filtro_dispositivos_ble.dart';
 import 'cliente_ble_interfaz.dart';
 import 'cliente_ble_simulado.dart';
 
@@ -68,30 +70,42 @@ class ClienteFlutterBluePlus implements IClienteBle {
 
   @override
   Stream<List<DispositivoCardioAlert>> get flujoResultadosEscaneo {
-    try {
-      return FlutterBluePlus.scanResults.map((resultados) {
-        return resultados.map((r) {
+    return FlutterBluePlus.scanResults.map((resultados) {
+      final dispositivosFiltrados = <DispositivoCardioAlert>[];
+
+      for (final r in resultados) {
+        final serviceUuids = r.advertisementData.serviceUuids.map((g) => g.str).toList();
+        final advName = r.advertisementData.advName;
+        final platformName = r.device.platformName;
+
+        // Filtrado normativo en Dart: UUID 61860001-... o nombre 'ECG-TINYML'
+        if (FiltroDispositivosBle.esDispositivoCardioAlert(
+          serviceUuids: serviceUuids,
+          advName: advName,
+          platformName: platformName,
+        )) {
           final device = r.device;
           _dispositivosInstanciados[device.remoteId.str] = device;
 
-          // Nombre anunciado preferido: advertisementData.advName o device.platformName
-          final nombreAnunciado = r.advertisementData.advName.isNotEmpty
-              ? r.advertisementData.advName
-              : (device.platformName.isNotEmpty ? device.platformName : 'Dispositivo Desconocido');
+          final nombreAnunciado = FiltroDispositivosBle.resolverNombreDispositivo(
+            advName: advName,
+            platformName: platformName,
+            id: device.remoteId.str,
+          );
 
-          return DispositivoCardioAlert(
+          dispositivosFiltrados.add(DispositivoCardioAlert(
             id: device.remoteId.str,
             nombre: nombreAnunciado,
             rssi: r.rssi,
             esCardioAlert: true,
             ultimoVisto: r.timeStamp,
             esSimulado: false,
-          );
-        }).toList();
-      }).handleError((_) {});
-    } catch (_) {
-      return const Stream.empty();
-    }
+          ));
+        }
+      }
+
+      return dispositivosFiltrados;
+    });
   }
 
   @override
@@ -99,9 +113,10 @@ class ClienteFlutterBluePlus implements IClienteBle {
     required String serviceUuid,
     Duration? tiempoLimite,
   }) async {
-    // Escaneo normativo filtrado por el Service UUID
+    // Escaneo general sin filtro de hardware withServices para evitar que chipsets Android
+    // descarten balizas con UUID de 128 bits. El filtrado se realiza de forma segura en Dart.
+    debugPrint('[CardioAlert BLE] Iniciando escaneo sin filtro de hardware (duración: 10s)...');
     await FlutterBluePlus.startScan(
-      withServices: [Guid(serviceUuid)],
       timeout: tiempoLimite ?? const Duration(seconds: 10),
     );
   }
@@ -225,5 +240,20 @@ class ClienteFlutterBluePlus implements IClienteBle {
     }
 
     await char.write(bytes, withoutResponse: sinRespuesta);
+  }
+
+  @override
+  Future<bool> solicitarEncenderBluetooth() async {
+    try {
+      await FlutterBluePlus.turnOn();
+      final estado = await FlutterBluePlus.adapterState.firstWhere(
+        (s) => s == BluetoothAdapterState.on,
+        orElse: () => BluetoothAdapterState.off,
+      ).timeout(const Duration(seconds: 5), onTimeout: () => BluetoothAdapterState.off);
+      return estado == BluetoothAdapterState.on;
+    } catch (e) {
+      debugPrint('[CardioAlert BLE] Error al encender Bluetooth: $e');
+      return false;
+    }
   }
 }

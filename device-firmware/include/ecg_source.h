@@ -25,6 +25,7 @@ class IEcgSource {
   virtual bool read(EcgSample* out) = 0;
   virtual float sampleRateHz() const = 0;
   virtual bool isSimulated() const = 0;
+  virtual uint32_t overflowCount() const { return 0; }
 };
 
 // Fuente SIMULADA y determinista: tren de complejos tipo QRS (triangulares)

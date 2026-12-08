@@ -27,15 +27,23 @@ class TokensLuxuryHealth {
   static const Color pearlTextoTerciario = Color(0xFF9CA3AF);
   static const Color pearlSombra = Color(0x0A000000); // 4% sombra ultra suave
 
-  // OBSIDIAN LUXURY (Modo Oscuro)
-  static const Color obsidianFondo = Color(0xFF0F1115);
-  static const Color obsidianSuperficie = Color(0xFF181B20);
-  static const Color obsidianSuperficieElevada = Color(0xFF22262E);
-  static const Color obsidianBorde = Color(0xFF2D323B);
-  static const Color obsidianTextoPrincipal = Color(0xFFF3F4F6);
-  static const Color obsidianTextoSecundario = Color(0xFF9CA3AF);
-  static const Color obsidianTextoTerciario = Color(0xFF6B7280);
-  static const Color obsidianSombra = Color(0x26000000); // 15% sombra profunda
+  // OBSIDIAN LUXURY / DARK HEALTH TECH (Fiel a la referencia)
+  // Fondo principal: negro azulado oscuro. Superficies: azul grafito.
+  static const Color obsidianFondo = Color(0xFF0B101B); // Negro azulado profundo
+  static const Color obsidianSuperficie = Color(0xFF131A29); // Azul grafito
+  static const Color obsidianSuperficieElevada = Color(0xFF1B2438); // Azul grafito elevado
+  static const Color obsidianBorde = Color(0xFF232E44); // Borde sutil azulado
+  static const Color obsidianTextoPrincipal = Color(0xFFFFFFFF); // Blanco puro
+  static const Color obsidianTextoSecundario = Color(0xFF8E9BAE); // Gris azulado
+  static const Color obsidianTextoTerciario = Color(0xFF5A6679); // Gris azulado atenuado
+  static const Color obsidianSombra = Color(0x33000000); // 20% sombra profunda
+
+  // Elementos interactivos azul eléctrico y cian
+  static const Color azulElectrico = Color(0xFF2563EB); // Azul eléctrico
+  static const Color azulCian = Color(0xFF00D2FF); // Cian brillante
+  static const Color azulPillFondo = Color(0xFF162238); // Fondo de botón píldora / chip
+  static const Color verdeExito = Color(0xFF10B981); // Estados normales: verde
+  static const Color rojoAlerta = Color(0xFFEF4444); // Alertas / desconexión: rojo
 
   // Radios de curvatura
   static const double radioTarjeta = 20.0;

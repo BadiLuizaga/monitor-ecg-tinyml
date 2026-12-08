@@ -60,152 +60,131 @@ class _EstadoVisorCorazon3D extends State<ComponenteVisorCorazon3D> {
     // Exposición de luz: iluminación viva para definición anatómica rica
     final exposicion = luxury.esOscuro ? 1.8 : 1.55;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // ── Contenedor del visor ──────────────────────────────────────────────
-        ClipRRect(
-          borderRadius: BorderRadius.circular(TokensLuxuryHealth.radioContenedor),
-          child: Container(
-            height: widget.altura,
-            decoration: const BoxDecoration(
-              color: Colors.transparent,
-            ),
-            child: Stack(
-              children: [
-                // 0. Halo circular azul muy suave detrás del modelo
-                Center(
-                  child: Container(
-                    width: 250,
-                    height: 250,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: [
-                          const Color(0xFF2563EB).withValues(alpha: luxury.esOscuro ? 0.16 : 0.08),
-                          const Color(0xFF2563EB).withValues(alpha: 0.0),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-
-                // 0b. Línea ECG azul decorativa fina continua de lado a lado
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: CustomPaint(
-                      painter: _PintorEcgDecorativoVisor(
-                        color: const Color(0xFF2563EB).withValues(alpha: luxury.esOscuro ? 0.28 : 0.18),
-                      ),
-                    ),
-                  ),
-                ),
-
-                // 1. Visor 3D real (model-viewer via WebView)
-                ModelViewer(
-                  key: ValueKey(_claveRecarga),
-                  src: 'assets/modelos/corazon_cardioalert.glb',
-                  alt: 'Modelo anatómico 3D del corazón humano — CardioAlert ESP32',
-                  ar: false,
-                  arModes: const [],
-                  autoRotate: widget.rotacionAutomatica,
-                  autoRotateDelay: 0,
-                  cameraControls: true,
-                  disablePan: false,
-                  // Límites de zoom seguros
-                  minCameraOrbit: 'auto auto 40%',
-                  maxCameraOrbit: 'auto auto 250%',
-                  // Encuadre anatómico completo, centrado y con margen perimetral
-                  cameraOrbit: '175deg 76deg 118%',
-                  cameraTarget: 'auto auto auto',
-                  fieldOfView: '45deg',
-                  exposure: exposicion,
-                  backgroundColor: Colors.transparent,
-                  // Canales JS para capturar eventos de carga y error del modelo 3D
-                  javascriptChannels: {
-                    JavascriptChannel(
-                      'CardioAlert3D',
-                      onMessageReceived: (message) {
-                        if (message.message == 'load') {
-                          if (mounted && !_cargado) {
-                            setState(() => _cargado = true);
-                          }
-                        } else if (message.message == 'error') {
-                          if (mounted) {
-                            setState(() => _error = true);
-                          }
-                        }
-                      },
-                    ),
-                  },
-                  relatedJs: '''
-                    const mv = document.querySelector('model-viewer');
-                    if (mv) {
-                      mv.addEventListener('load', () => {
-                        if (window.CardioAlert3D) window.CardioAlert3D.postMessage('load');
-                      });
-                      mv.addEventListener('error', () => {
-                        if (window.CardioAlert3D) window.CardioAlert3D.postMessage('error');
-                      });
-                    }
-                  ''',
-                  // Callbacks de ciclo de vida
-                  onWebViewCreated: (_) {
-                    // Temporizador de seguridad: si no hay evento tras 4s, marcar cargado
-                    Future.delayed(const Duration(seconds: 4), () {
-                      if (mounted && !_cargado && !_error) {
-                        setState(() => _cargado = true);
-                      }
-                    });
-                  },
-                ),
-
-                // 2. Overlay de carga elegante — se oculta cuando el WebView está listo
-                if (!_cargado && !_error)
-                  _CapaEstadoCarga(luxury: luxury),
-
-                // 3. Overlay de error con botón de reintento
-                if (_error)
-                  _CapaEstadoError(
-                    luxury: luxury,
-                    alReintentar: _reintentarCarga,
-                  ),
-
-                // 4. Botón "Restablecer vista" — esquina superior derecha
-                Positioned(
-                  top: 12,
-                  right: 12,
-                  child: _BotonRestablecerVista(
-                    luxury: luxury,
-                    alPresionar: _reintentarCarga,
-                  ),
-                ),
-              ],
-            ),
-          ),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(TokensLuxuryHealth.radioContenedor),
+      child: Container(
+        height: widget.altura,
+        decoration: const BoxDecoration(
+          color: Colors.transparent,
         ),
-
-        // ── Indicación de interacción táctil ─────────────────────────────────
-        Padding(
-          padding: const EdgeInsets.only(top: 10.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.touch_app_outlined, size: 14, color: luxury.textoTerciario),
-              const SizedBox(width: 6),
-              Text(
-                'Gira el corazón con el dedo',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: luxury.textoTerciario,
-                  letterSpacing: 0.1,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            // 0. Halo circular azul sutil centrado detrás del modelo
+            Center(
+              child: Container(
+                width: 240,
+                height: 240,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      const Color(0xFF2196F3).withValues(alpha: 0.16),
+                      const Color(0xFF2196F3).withValues(alpha: 0.0),
+                    ],
+                  ),
                 ),
               ),
-            ],
-          ),
+            ),
+
+            // 0b. Línea ECG decorativa continua
+            Positioned.fill(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: _PintorEcgDecorativoVisor(
+                    color: const Color(0xFF2196F3).withValues(alpha: 0.35),
+                  ),
+                ),
+              ),
+            ),
+
+            // 1. Visor 3D real (model-viewer via WebView)
+            ModelViewer(
+              key: ValueKey(_claveRecarga),
+              src: 'assets/modelos/corazon_cardioalert.glb',
+              alt: 'Modelo anatómico 3D del corazón humano — CardioAlert ESP32',
+              ar: false,
+              arModes: const [],
+              autoRotate: widget.rotacionAutomatica,
+              autoRotateDelay: 0,
+              cameraControls: true,
+              disablePan: false,
+              // Límites de zoom seguros
+              minCameraOrbit: 'auto auto 40%',
+              maxCameraOrbit: 'auto auto 250%',
+              // Encuadre anatómico centrado
+              cameraOrbit: '175deg 76deg 120%',
+              cameraTarget: 'auto auto auto',
+              fieldOfView: '45deg',
+              exposure: exposicion,
+              backgroundColor: Colors.transparent,
+              javascriptChannels: {
+                JavascriptChannel(
+                  'CardioAlert3D',
+                  onMessageReceived: (message) {
+                    if (message.message == 'load' || message.message == 'model-visible') {
+                      if (mounted && !_cargado) {
+                        setState(() {
+                          _cargado = true;
+                          _error = false;
+                        });
+                      }
+                    } else if (message.message == 'error') {
+                      if (mounted && !_cargado) {
+                        setState(() => _error = true);
+                      }
+                    }
+                  },
+                ),
+              },
+              relatedJs: '''
+                function init3D() {
+                  const mv = document.querySelector('model-viewer');
+                  if (mv) {
+                    mv.addEventListener('load', () => {
+                      if (window.CardioAlert3D) window.CardioAlert3D.postMessage('load');
+                    });
+                    mv.addEventListener('model-visibility', (e) => {
+                      if (e.detail && e.detail.visible) {
+                        if (window.CardioAlert3D) window.CardioAlert3D.postMessage('model-visible');
+                      }
+                    });
+                    mv.addEventListener('error', (err) => {
+                      if (window.CardioAlert3D) window.CardioAlert3D.postMessage('error');
+                    });
+                    if (mv.loaded) {
+                      if (window.CardioAlert3D) window.CardioAlert3D.postMessage('load');
+                    }
+                  }
+                }
+                if (document.readyState === 'complete' || document.readyState === 'interactive') {
+                  init3D();
+                } else {
+                  document.addEventListener('DOMContentLoaded', init3D);
+                }
+              ''',
+              onWebViewCreated: (_) {
+                Future.delayed(const Duration(milliseconds: 2500), () {
+                  if (mounted && !_cargado && !_error) {
+                    setState(() => _cargado = true);
+                  }
+                });
+              },
+            ),
+
+            // 2. Overlay de carga elegante
+            if (!_cargado && !_error)
+              _CapaEstadoCarga(luxury: luxury),
+
+            // 3. Overlay de error con botón de reintento
+            if (_error)
+              _CapaEstadoError(
+                luxury: luxury,
+                alReintentar: _reintentarCarga,
+              ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -313,47 +292,6 @@ class _CapaEstadoError extends StatelessWidget {
                 ),
               ],
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Botón flotante para restablecer la cámara a la orientación original del modelo.
-class _BotonRestablecerVista extends StatelessWidget {
-  final TemaLuxuryExtension luxury;
-  final VoidCallback? alPresionar;
-
-  const _BotonRestablecerVista({
-    required this.luxury,
-    this.alPresionar,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'Opciones del visor 3D',
-      child: GestureDetector(
-        onTap: alPresionar,
-        child: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: luxury.superficie.withValues(alpha: 0.90),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: luxury.borde, width: 0.8),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: luxury.esOscuro ? 0.3 : 0.06),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: Icon(
-            Icons.view_in_ar_rounded,
-            size: 18,
-            color: const Color(0xFF2563EB),
           ),
         ),
       ),

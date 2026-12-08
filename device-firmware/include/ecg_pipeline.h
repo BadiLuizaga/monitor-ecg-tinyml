@@ -1,9 +1,9 @@
 // ecg_pipeline.h - Orquestación de la lógica del dispositivo.
 //
 //   IEcgSource -> [stream crudo] -> EcgPacketizer -> BLE ECG_DATA
-//              -> BiquadCascade -> RPeakDetector -> RrFeatureTracker (+1 latido)
-//              -> ventana -> z-score -> IInferenceEngine (latido + RR)
-//              -> AlertManager (solo latidos "calientes") -> BLE ALERT
+//              -> BiquadCascade -> RPeakDetector
+//              -> [v1: ventana inmediata | v2: RrFeatureTracker (+1 latido)]
+//              -> z-score -> IInferenceEngine -> AlertManager -> BLE ALERT
 //
 // No contiene nada específico del hardware: recibe la fuente, el transporte
 // BLE y el motor de inferencia por inyección de dependencias.
@@ -49,8 +49,15 @@ class EcgPipeline {
   DeviceState state() const { return state_; }
   ErrorCode error() const { return error_; }
   const PipelineStats& stats() const { return stats_; }
+  int currentBpm() const { return currentBpm_; }
+  int currentRrMs() const { return currentRrMs_; }
+  int currentRhythmClass() const { return currentRhythmClass_; }
+  char lastBeatClass() const { return lastBeatClass_; }
+  float lastBeatConfidence() const { return lastBeatConfidence_; }
+  bool hasLastBeat() const { return hasLastBeat_; }
 
  private:
+  bool usesRrInput() const;
   void processSample(const EcgSample& s);
   // Latido a la espera de su ventana y/o de su RR siguiente.
   struct PendingBeat {
@@ -66,6 +73,7 @@ class EcgPipeline {
   void attachRr(const RrBeat& b, bool timeout);
   void removeAt(size_t k);
   void syncConnection();
+  void resetBeatTelemetry();
   void setState(DeviceState s);
   // Error notificado en STATUS, por prioridad: LEAD_OFF > BLE_TX_QUEUE_FULL >
   // INFERENCE_FAILED > error persistente (MODEL_NOT_LOADED, CONFIG_MISMATCH).
@@ -91,10 +99,30 @@ class EcgPipeline {
   size_t pendingCount_ = 0;
   size_t before_ = 0, after_ = 0;
   uint32_t sampleIndex_ = 0;
+  uint32_t validSinceSample_ = 0;  // muestras previas a este índice (lead-off) no entran en ventanas v1
   uint32_t eventId_ = 0;
   uint32_t nowMs_ = 0;
   uint32_t lastStatusReadMs_ = 0;
+  uint32_t lastStatusNotifyMs_ = 0;
+  uint32_t lastEcgFlushMs_ = 0;
+  uint32_t lastSourceOverflowCount_ = 0;
+  uint32_t lastBeatTimeMs_ = 0;
+  uint32_t lastInferenceTimeMs_ = 0;
+  uint32_t lastSaturatedSample_ = 0;
+  bool hasSaturatedSample_ = false;
+  uint16_t packetizerMtu_ = ECG_DEFAULT_MTU;
+  int currentBpm_ = 0;
+  int currentRrMs_ = 0;
+  int currentRhythmClass_ = 0;
+  char lastBeatClass_ = '\0';
+  float lastBeatConfidence_ = -1.0f;
+  bool hasLastBeat_ = false;
+  uint32_t lastRPeakSample_ = 0;
+  float rrIntervalsMs_[5] = {};
+  int rrCount_ = 0;
+  int rrHead_ = 0;
   bool wasConnected_ = false;
+  bool sensorAvailable_ = true;
   bool leadOff_ = false;
   bool txFull_ = false;           // falló una notificación ECG_DATA/ALERT (cola BLE llena)
   bool inferenceFailed_ = false;  // falló la última inferencia

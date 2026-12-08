@@ -454,5 +454,22 @@ void main() {
       expect(RepositorioBleImpl.backoffPorDefecto(6), const Duration(seconds: 30));
       expect(RepositorioBleImpl.backoffPorDefecto(10), const Duration(seconds: 30));
     });
+
+    test('Bloquea escaneos y conexiones concurrentes duplicadas sin corromper estado', () async {
+      final scan1 = repositorio.iniciarEscaneo();
+      final scan2 = repositorio.iniciarEscaneo();
+      await Future.wait([scan1, scan2]);
+      await pumpEventQueue();
+      expect(repositorio.dispositivosDescubiertos.length, 1);
+
+      // Si otro intento concurrente de conectar arranca mientras _ejecutarFlujoConexion está en curso,
+      // el segundo debe rechazarse sin interrumpir el primero.
+      final f1 = repositorio.conectar(dispositivoPrueba);
+      final f2 = repositorio.conectar(dispositivoPrueba);
+      final resultados = await Future.wait([f1, f2]);
+      expect(resultados[0], isTrue);
+      expect(resultados[1], isFalse);
+      expect(repositorio.estadoActual, EstadoConexionBle.conectado);
+    });
   });
 }

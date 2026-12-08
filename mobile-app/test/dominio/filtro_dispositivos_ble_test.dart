@@ -29,7 +29,7 @@ void main() {
     test('admite dispositivo con nombre anunciado ECG-TINYML aunque el UUID no esté en el anuncio primario', () {
       final esValido = FiltroDispositivosBle.esDispositivoCardioAlert(
         serviceUuids: [],
-        advName: 'ECG-TINYML-3CFC',
+        advName: 'ECG-TINYML-1A2B',
         platformName: '',
       );
 
@@ -40,7 +40,7 @@ void main() {
       final esValido = FiltroDispositivosBle.esDispositivoCardioAlert(
         serviceUuids: [],
         advName: '',
-        platformName: 'ECG-TINYML-3CFC',
+        platformName: 'ECG-TINYML-1A2B',
       );
 
       expect(esValido, isTrue);
@@ -70,12 +70,12 @@ void main() {
   group('FiltroDispositivosBle - Resolución de nombre visual', () {
     test('prioriza advName si está disponible', () {
       final nombre = FiltroDispositivosBle.resolverNombreDispositivo(
-        advName: 'ECG-TINYML-3CFC',
+        advName: 'ECG-TINYML-1A2B',
         platformName: 'ESP32_GENERIC',
-        id: '80:F3:DA:60:3C:FC',
+        id: '02:00:00:00:1A:2B',
       );
 
-      expect(nombre, equals('ECG-TINYML-3CFC'));
+      expect(nombre, equals('ECG-TINYML-1A2B'));
     });
 
     test('recurre a platformName si advName está vacío', () {
@@ -92,10 +92,10 @@ void main() {
       final nombre = FiltroDispositivosBle.resolverNombreDispositivo(
         advName: '',
         platformName: '',
-        id: '80:F3:DA:60:3C:FC',
+        id: '02:00:00:00:1A:2B',
       );
 
-      expect(nombre, equals('ECG-TINYML-3CFC'));
+      expect(nombre, equals('ECG-TINYML-1A2B'));
     });
   });
 
@@ -114,15 +114,15 @@ void main() {
 
     test('el dispositivo físico detectado tiene bandera esSimulado en false', () {
       const fisico = DispositivoCardioAlert(
-        id: '80:F3:DA:60:3C:FE',
-        nombre: 'ECG-TINYML-3CFC',
+        id: '02:00:00:00:1A:2D',
+        nombre: 'ECG-TINYML-1A2B',
         rssi: -52,
         esSimulado: false,
         esCardioAlert: true,
       );
 
       expect(fisico.esSimulado, isFalse);
-      expect(fisico.nombre, equals('ECG-TINYML-3CFC'));
+      expect(fisico.nombre, equals('ECG-TINYML-1A2B'));
       expect(fisico.id, isNot(equals('61860001-2b45-4f52-a512-0ba5fd3bf0a4')));
     });
   });

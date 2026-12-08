@@ -189,7 +189,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final clienteFake = ClienteBleSimulado()
         ..deviceInfoJson =
-            '{"v":1,"type":"device_info","device_id":"3CFC","fw_version":"0.1.0-dev",'
+            '{"v":1,"type":"device_info","device_id":"1A2B","fw_version":"0.1.0-dev",'
             '"hw_model":"ESP32-AD8232","sample_rate_hz":360.0,"sample_format":"int16",'
             '"adc_bits":12,"mv_per_count":null,"leads":1,"simulated":false}';
       final repoBle = RepositorioBleImpl(cliente: clienteFake);

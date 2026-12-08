@@ -76,7 +76,7 @@ void main() {
 
       final clienteFake = ClienteBleSimulado()
         ..deviceInfoJson =
-            '{"v":1,"type":"device_info","device_id":"3CFC","fw_version":"0.1.0-dev",'
+            '{"v":1,"type":"device_info","device_id":"1A2B","fw_version":"0.1.0-dev",'
             '"hw_model":"ESP32-AD8232","sample_rate_hz":360.0,"sample_format":"int16",'
             '"adc_bits":12,"mv_per_count":null,"leads":1,"simulated":false}';
       final repoBle = RepositorioBleImpl(cliente: clienteFake);
@@ -97,8 +97,8 @@ void main() {
       await tester.runAsync(() async {
         await controlador.conectarDispositivo(
           DispositivoCardioAlert(
-            id: 'AA:BB:CC:11:22:33',
-            nombre: 'ECG-TINYML-3CFC',
+            id: '02:00:00:00:1A:2B',
+            nombre: 'ECG-TINYML-1A2B',
             rssi: -50,
             ultimoVisto: DateTime(2026, 12, 7),
           ),
@@ -197,18 +197,25 @@ void main() {
       expect(controlador.ritmoCardiacoBpm, inInclusiveRange(70, 74));
       expect(controlador.intervaloRrMs, inInclusiveRange(820, 845));
 
-      // Capturar renderizado PNG real del estado activo para inspección visual
+      // Capturar renderizado PNG real del estado activo en directorio temporal portable
       final boundary = captureKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
       final pngBytes = await tester.runAsync(() async {
         final image = await boundary.toImage(pixelRatio: 2.0);
         final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
         return byteData!.buffer.asUint8List();
       });
-      final captureDir = Directory(
-        'C:/Users/LENOVO/.gemini/antigravity/brain/a8a3ad4e-cbaa-4f7a-9e97-cd5b91167e98',
-      );
-      if (captureDir.existsSync() && pngBytes != null) {
-        File('${captureDir.path}/monitor_ecg_redisenado_activo.png').writeAsBytesSync(pngBytes);
+      if (pngBytes != null) {
+        final captureDir = Directory.systemTemp.createTempSync('cardioalert_render_');
+        try {
+          final archivoSalida = File('${captureDir.path}/monitor_ecg_redisenado_activo.png');
+          archivoSalida.writeAsBytesSync(pngBytes);
+          expect(archivoSalida.existsSync(), isTrue);
+          expect(archivoSalida.lengthSync(), greaterThan(1024));
+        } finally {
+          if (captureDir.existsSync()) {
+            captureDir.deleteSync(recursive: true);
+          }
+        }
       }
 
       // 3. Pausar congela el snapshot actual aunque lleguen nuevos paquetes BLE

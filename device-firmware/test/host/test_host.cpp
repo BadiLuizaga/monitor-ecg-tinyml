@@ -843,7 +843,7 @@ static void testSensorUnavailableBleStatus() {
   MockTransport ble;
   StubInferenceEngine model(0);  // Aunque no haya modelo, prevalece SENSOR_UNAVAILABLE (13)
   EcgPipeline p(src, ble, model);
-  CHECK(p.begin("3CFC"));
+  CHECK(p.begin("1A2B"));
   CHECK(p.state() == DeviceState::ADVERTISING);
   CHECK(p.error() == ErrorCode::SENSOR_UNAVAILABLE);
   CHECK(ble.statusRead.find("\"error_code\":13") != std::string::npos);
@@ -871,7 +871,7 @@ static void testSessionTelemetryClearedOnStopAndDisconnect() {
   MockTransport ble;
   RecordingV1Engine model;
   EcgPipeline p(src, ble, model);
-  CHECK(p.begin("3CFC"));
+  CHECK(p.begin("1A2B"));
   ble.mtuValue = 247;
   ble.connected = true;
   p.poll(1);

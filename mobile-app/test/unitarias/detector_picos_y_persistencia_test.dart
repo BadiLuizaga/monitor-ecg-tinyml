@@ -207,8 +207,8 @@ void main() {
     late AppUiController controlador;
 
     final dispositivo = DispositivoCardioAlert(
-      id: '80:F3:DA:60:3C:FC',
-      nombre: 'ECG-TINYML-3CFC',
+      id: '02:00:00:00:1A:2B',
+      nombre: 'ECG-TINYML-1A2B',
       rssi: -58,
       ultimoVisto: DateTime.now(),
     );
@@ -226,7 +226,7 @@ void main() {
       clienteFake.deviceInfoJson = json.encode({
         'v': 1,
         'type': 'device_info',
-        'device_id': '3CFC',
+        'device_id': '1A2B',
         'fw_version': '0.1.0-dev',
         'hw_model': 'ESP32-AD8232',
         'sample_rate_hz': 360.0,

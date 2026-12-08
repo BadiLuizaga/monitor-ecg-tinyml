@@ -34,7 +34,7 @@ void setup() {
   Serial.println();
   Serial.println("[CardioAlert] INICIALIZANDO SISTEMA REAL: ESP32 + AD8232 + BLE");
 
-  // MAC base de fábrica (eFuse) en orden de visualización: ej. 80:F3:DA:60:3C:FC -> id "3CFC"
+  // MAC base de fábrica (eFuse) en orden de visualización: ej. 02:00:00:00:1A:2B -> id "1A2B"
   uint8_t mac[6] = {};
   esp_efuse_mac_get_default(mac);
   if (!ecg::deviceIdFromMac(mac, g_deviceId, sizeof g_deviceId)) {

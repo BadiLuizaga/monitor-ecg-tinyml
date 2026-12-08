@@ -29,4 +29,44 @@ communication/simulator/captures/
 .agents/
 
 mobile-app/android/build/
+mobile-app/build/
 serial_log.txt
+
+# --- Seguridad: secretos, variables de entorno y firma móvil ---
+.env
+.env.*
+!.env.example
+*credentials*.json
+*service-account*.json
+*service_account*.json
+google-services.json
+GoogleService-Info.plist
+mobile-app/android/key.properties
+!mobile-app/android/key.properties.example
+
+# --- Certificados y claves privadas (conservando ejemplos del SDK en .tools) ---
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.jks
+*.keystore
+
+# --- Bases de datos, registros de depuración y capturas locales ---
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*serial*.txt
+*.csv
+!communication/examples/*.csv
+
+# --- Binarios y paquetes móviles/firmware compilados ---
+*.apk
+*.aab
+*.ipa
+*.elf
+*.bin
+!device-firmware/test/tflm/vectors/*.bin

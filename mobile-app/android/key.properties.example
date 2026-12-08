@@ -1,0 +1,6 @@
+# Plantilla de firma release Android (NO incluir valores reales aquí).
+# Copiar a mobile-app/android/key.properties (ignorado por Git) y completar localmente.
+storePassword=
+keyPassword=
+keyAlias=
+storeFile=
